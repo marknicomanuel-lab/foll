@@ -16,7 +16,7 @@
   nav{display:flex;gap:4px;padding:8px 10px;overflow:auto;background:#0e1824;border-bottom:1px solid #1b2a3c;position:sticky;top:50px;z-index:4}
   nav button{white-space:nowrap;font-size:13px;padding:8px 12px;border:0;border-radius:8px;background:#162638;color:#9fb3c8}
   nav button.active{background:#1f6feb;color:#fff}
-  main{padding:14px 16px 100px}
+  main{padding:14px 16px 56px}
   section{display:none}section.active{display:block}
   .card{background:#111c29;border:1px solid #1e3148;border-radius:12px;padding:13px;margin:0 0 12px}
   .card h2{font-size:13px;margin:0 0 10px;color:#9fe3c2;letter-spacing:.3px;text-transform:uppercase}
@@ -138,9 +138,16 @@
     </div>
   </section>
 </main>
-<div id="log" style="position:fixed;left:0;right:0;bottom:0;max-height:38vh;overflow:auto;
-  font-family:ui-monospace,monospace;font-size:11px;white-space:pre-wrap;word-break:break-all;
-  background:#070b10;border-top:1px solid #1b2a3c;padding:9px 12px;z-index:6"></div>
+<div id="logBar" style="position:fixed;left:0;right:0;bottom:0;z-index:6;background:#070b10;border-top:1px solid #1b2a3c">
+  <div id="logHandle" style="display:flex;justify-content:space-between;align-items:center;
+    padding:8px 12px;font-size:12px;color:#9fb3c8;cursor:pointer;user-select:none">
+    <span id="logSummary">Log (tap to expand)</span>
+    <span id="logToggleIcon">▲</span>
+  </div>
+  <div id="log" style="display:none;max-height:34vh;overflow:auto;
+    font-family:ui-monospace,monospace;font-size:11px;white-space:pre-wrap;word-break:break-all;
+    padding:0 12px 10px"></div>
+</div>
 
 <script>
 /* ===== Confirmed Fundo/KCT protocol ===== */
@@ -150,9 +157,20 @@ const SVC='4cdabaa0-2cea-c0c1-b38d-a0481ae60a97',
 let dev,wch,nch,seq=0,connected=false;
 const lastRX={}; const results={};
 const $=id=>document.getElementById(id);
-const logEl=$('log'), bannerEl=$('banner');
+const logEl=$('log'), bannerEl=$('banner'), logSummary=$('logSummary'), logToggleIcon=$('logToggleIcon');
+let logExpanded=false, logLines=0;
+function setLogExpanded(v){
+  logExpanded=v;
+  logEl.style.display=v?'block':'none';
+  logToggleIcon.textContent=v?'▼':'▲';
+  logSummary.textContent = v ? 'Log — tap to collapse' : `Log (${logLines}) — tap to expand`;
+  if(v)logEl.scrollTop=logEl.scrollHeight;
+}
+$('logHandle').onclick=()=>setLogExpanded(!logExpanded);
 function log(s,c){const t=new Date().toISOString().substr(11,12);
   logEl.innerHTML+=`<span class="k">${t}</span> ${c?`<span class="${c}">${s}</span>`:s}\n`;logEl.scrollTop=logEl.scrollHeight;
+  logLines++;
+  logSummary.textContent = logExpanded ? 'Log — tap to collapse' : `Log (${logLines}) — tap to expand · last: ${s.slice(0,34)}`;
   if(c==='bad'||c==='warnt'){showBanner(s,c);}}
 function showBanner(s,c){
   bannerEl.style.display='block';
