@@ -58,11 +58,12 @@
       <h2>Connection</h2>
       <button class="act go" id="btnConnect">Connect watch</button>
       <button class="act" id="btnDisc" disabled>Disconnect</button>
-      <div class="note">Confirmed: this watch doesn't advertise its service ID the way a filtered scan
-        needs, so Connect shows every nearby Bluetooth device — find "SWG-339" in the list and pick it.
-        If it's not there, <b>close the Denver / Smart Life Plus app completely first</b> (swipe it away
-        from Recent Apps, not just back out). BLE only allows one connection at a time, so the watch
-        stops advertising itself while that app is attached to it.</div>
+      <div class="note">Connect filters the picker to devices named "SWG-339", so you should see just
+        the watch (not a full device list) — tap it to pair. The one tap to confirm can't be skipped
+        (a Bluetooth browser security rule), but this skips the scrolling. If nothing shows up,
+        <b>close the Denver / Smart Life Plus app completely first</b> (swipe it away from Recent Apps,
+        not just back out) — BLE only allows one connection at a time, so the watch stops advertising
+        itself while that app is attached to it.</div>
     </div>
     <div class="card">
       <h2>Live device info</h2>
@@ -219,11 +220,22 @@ async function tx(frame,tag){log('TX '+h2(frame)+(tag?`  (${tag})`:''));
 /* ===== connection ===== */
 async function connect(){
   // Confirmed from a real capture: this watch doesn't advertise its service
-  // UUID, so a filters:[{services:[SVC]}] scan finds nothing. Scan
-  // unfiltered and let the user pick the watch by name instead.
-  const reqOpts = {acceptAllDevices:true, optionalServices:[SVC]};
-  log('requesting device… (showing all nearby Bluetooth devices)');
-  dev=await navigator.bluetooth.requestDevice(reqOpts);
+  // UUID, so a filters:[{services:[SVC]}] scan finds nothing — but it DOES
+  // advertise its name "SWG-339". Filter the picker by name prefix instead:
+  // the OS picker then lists only matching devices (usually just the watch),
+  // so you don't have to scroll a full unfiltered scan. The browser still
+  // requires an explicit tap on the one result — that confirmation can't be
+  // skipped (Web Bluetooth security rule), but this gets you straight to it.
+  log('requesting device… (filtered to name "SWG-339")');
+  try{
+    dev=await navigator.bluetooth.requestDevice({
+      filters:[{namePrefix:'SWG-339'}],
+      optionalServices:[SVC]
+    });
+  }catch(e){
+    log('name filter found nothing ('+e.message+') — falling back to showing all devices','warnt');
+    dev=await navigator.bluetooth.requestDevice({acceptAllDevices:true, optionalServices:[SVC]});
+  }
   log('picked: '+(dev.name||'(unnamed device)'));
   dev.addEventListener('gattserverdisconnected',()=>{connected=false;ui();log('disconnected','warnt');});
   const s=await dev.gatt.connect();
