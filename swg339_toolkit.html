@@ -140,11 +140,15 @@
       <button class="act" id="btnGatt" disabled>Map services</button>
       <button class="act" id="btnQuery" disabled>Query data</button>
       <button class="act warn" id="btnDial" disabled>Dial/app channel</button>
-      <button class="act warn" id="btnScan" disabled>Scan opcodes</button>
+      <button class="act warn" id="btnScan" disabled>Full feature scan (~2-3 min)</button>
       <button class="act" id="btnExport">Export log</button>
       <button class="act go" id="btnCopyReport">Copy full report to clipboard</button>
       <div class="note">“Dial/app channel” tests whether the install channel accepts pushes over BLE — the door to
-        custom faces and custom .so code. Opcode scan skips the factory-reset command. "Copy full report"
+        custom faces and custom .so code. "Full feature scan" queries every confirmed read-only command
+        from our research (battery, today's stats, device info, dial list, etc. — full reply dumped),
+        then sweeps a wide cmd × key space to find any endpoints we haven't mapped yet. Always skips the
+        factory-reset command. Takes a couple minutes — when it's done, tap "Copy full report" and send
+        it to Claude so we can wire up whatever new replies it finds. "Copy full report"
         puts everything (status, decoded values, last RX/TX, full log) on your clipboard in one tap — just
         paste it straight into the chat with Claude, no scrolling/selecting needed.</div>
     </div>
@@ -424,10 +428,41 @@ async function mapGatt(){const svcs=await dev.gatt.getPrimaryServices();
 async function dialProbe(){seq=0;
   await tx(build(0x16,0x05,[]),'dial capacity');await tx(build(0x16,0x01,[0,0]),'dial list');
   await tx(build(0x14,0x01,[0,0,0,0,1]),'dial op');log('see replies above','warnt');}
-async function scanOps(){log('opcode scan 0x01..0x14 (query keys, skip 0x0c)','warnt');
-  for(let c=1;c<=0x14;c++){if(c===0x0c)continue;for(const k of [0x40,0xdd]){seq=0;
-    const tag=`${c.toString(16)}:${k.toString(16)}`;await tx(build(c,k,[]),'scan '+tag);
-    if(lastRX[tag])log('  >>> responder '+tag,'ok');}}}
+// Every confirmed query/getter from the findings doc -- these are documented
+// as safe, read-only commands (no state change), so we dump their full reply.
+const KNOWN_QUERIES=[
+  [0x04,0x40,'battery level'],[0x0a,0xdd,'today: steps/calories/distance'],
+  [0x01,0x12,'activity history sync'],[0x10,0x09,'device info (fw/screen)'],
+  [0x02,0x62,'status query (y)'],[0x02,0x64,'status query (z)'],
+  [0xa7,0x1f,'status query (v)'],[0x16,0x05,'dial capacity'],[0x16,0x01,'dial list']
+];
+// Every key byte that appears anywhere in the protocol docs, used to probe
+// the rest of the command (cmd) space for endpoints we haven't mapped yet.
+const WIDE_KEYS=[0x01,0x03,0x05,0x09,0x12,0x1f,0x20,0x22,0x33,0x34,0x40,0x42,0x44,
+  0x46,0x48,0x50,0x52,0x60,0x62,0x64,0x66,0x70,0xa0,0xdd,0xf1,0xf2];
+async function scanOps(){
+  log('phase 1: known queries (full reply dump)','warnt');
+  seq=0;
+  for(const[c,k,label]of KNOWN_QUERIES){
+    const tag=`${c.toString(16)}:${k.toString(16)}`;
+    await tx(build(c,k,[]),`scan ${tag} (${label})`);
+    const r=lastRX[tag]||lastRX[`${c.toString(16)}:${(k+1).toString(16)}`];
+    log(r?`  >>> ${tag} (${label}): ${h2(r.b)}`:`  (no reply) ${tag} (${label})`, r?'ok':'warnt');
+  }
+  log(`phase 2: wide scan cmd 0x01..0x20 x ${WIDE_KEYS.length} keys (skip 0x0c, ~${31*WIDE_KEYS.length} requests)`,'warnt');
+  let n=0,found=0;
+  for(let c=1;c<=0x20;c++){
+    if(c===0x0c)continue;
+    for(const k of WIDE_KEYS){
+      seq=0;n++;
+      const tag=`${c.toString(16)}:${k.toString(16)}`;
+      await tx(build(c,k,[]),'scan '+tag);
+      if(lastRX[tag]){found++;log('  >>> responder '+tag+': '+h2(lastRX[tag].b),'ok');}
+      if(n%40===0)log(`  ...${n}/${31*WIDE_KEYS.length} sent, ${found} responders so far`,'warnt');
+    }
+  }
+  log(`scan done: ${found} responding cmd:key pairs found. Copy the full report and send it to Claude.`,'warnt');
+}
 
 /* ===== wire up ===== */
 document.querySelectorAll('nav button').forEach(b=>b.onclick=()=>{
