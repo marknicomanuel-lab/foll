@@ -212,7 +212,13 @@ function utf16le(s){
   return o;
 }
 
-function onRX(e){const v=new Uint8Array(e.target.value.buffer);log('RX '+h2(v),'ok');
+let suppressRXLog=false, rxCount=0;
+function onRX(e){const v=new Uint8Array(e.target.value.buffer);
+  rxCount++;
+  // During a bulk transfer the watch ACKs every single chunk, which floods
+  // the log just as much as the outbound chunks did. Throttle it the same
+  // way (every 25th), but still track every reply for lastRX lookups.
+  if(!suppressRXLog || rxCount%25===0) log('RX '+h2(v),'ok');
   if(v.length>=11){const cmd=v[8],key=v[10];lastRX[`${cmd.toString(16)}:${key.toString(16)}`]={b:[...v]};}}
 async function tx(frame,tag){log('TX '+h2(frame)+(tag?`  (${tag})`:''));
   await wch.writeValueWithoutResponse(frame);await new Promise(r=>setTimeout(r,180));}
@@ -385,11 +391,16 @@ async function sendFace(){
   // ~6 minutes of pure waiting. Send chunks back-to-back instead, and only
   // log every 25th one so the log panel doesn't slow the page down too.
   const t0=performance.now();
-  for(let i=0;i<sum;i++){
-    const part=[...bin.slice(i*CH,Math.min((i+1)*CH,bin.length))];
-    await wch.writeValueWithoutResponse(chunkFrame(sum,i,part));
-    $('fProg').value=Math.round((i+1)/sum*100);
-    if(i%25===0||i===sum-1) log(`chunk ${i+1}/${sum} (${$('fProg').value}%)`);
+  suppressRXLog=true;   // the watch ACKs every chunk too -- throttle that side as well
+  try{
+    for(let i=0;i<sum;i++){
+      const part=[...bin.slice(i*CH,Math.min((i+1)*CH,bin.length))];
+      await wch.writeValueWithoutResponse(chunkFrame(sum,i,part));
+      $('fProg').value=Math.round((i+1)/sum*100);
+      if(i%25===0||i===sum-1) log(`chunk ${i+1}/${sum} (${$('fProg').value}%)`);
+    }
+  } finally {
+    suppressRXLog=false;
   }
   const secs=((performance.now()-t0)/1000).toFixed(1);
   log(`transfer finished in ${secs}s (check watch). If it did not apply, send me the RX lines.`,'warnt');
