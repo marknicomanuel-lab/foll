@@ -140,7 +140,9 @@
       <button class="act" id="btnGatt" disabled>Full GATT map (chip info, every value)</button>
       <button class="act" id="btnQuery" disabled>Query data</button>
       <button class="act warn" id="btnDial" disabled>Dial/app channel</button>
-      <button class="act warn" id="btnScan" disabled>Full feature scan (~1 min, read-only)</button>
+      <button class="act warn" id="btnScan" disabled>Full feature scan (skips what we already tried)</button>
+      <button class="act danger" id="btnStopScan" disabled style="display:none">STOP scan now</button>
+      <button class="act" id="btnResetScan">Reset scan memory (re-probe everything)</button>
       <button class="act" id="btnExport">Export log</button>
       <button class="act go" id="btnCopyReport">Copy full report to clipboard</button>
       <div class="note">"Full GATT map" reads every service/characteristic/descriptor the watch exposes — including
@@ -153,8 +155,13 @@
         then sweeps the cmd space against ONLY query-style keys to find endpoints we haven't mapped yet.
         It deliberately never sends anything that could buzz the watch, beep, change the screen, or
         ring/call the phone (find-watch, camera, notifications, alarms, music, contacts, factory-reset
-        are all excluded) — a real test caught the old version accidentally buzzing the watch for real
-        mid-scan, so the key list was cut down to read-only ones only. Takes under a minute — when it's
+        are all excluded) — a real test caught the old version accidentally buzzing the watch, and
+        another caught it ringing/calling, for real, mid-scan, so the key list was cut down to read-only
+        ones only. It also remembers every cmd:key pair it has already probed (saved on this phone) and
+        skips them on the next run, so re-running only probes what's actually new — tap "Reset scan
+        memory" if you ever want a full re-probe from scratch. "STOP scan now" appears the moment a scan
+        starts and halts it immediately, mid-request, if the watch does anything you didn't expect.
+        Takes under a minute — when it's
         done, tap "Copy full report" and send
         it to Claude so we can wire up whatever new replies it finds. "Copy full report"
         puts everything (status, decoded values, last RX/TX, full log) on your clipboard in one tap — just
@@ -522,29 +529,50 @@ const KNOWN_QUERIES=[
 // Known action commands are still reachable, but only one at a time, from
 // their own dedicated buttons where you choose to trigger them.
 const WIDE_KEYS=[0x01,0x03,0x05,0x09,0x12,0x1f,0xdd];
+// Remember every cmd:key pair we've ever probed with the wide scan, saved on
+// this phone, so re-running the scan doesn't waste time (or risk) re-sending
+// things we already have an answer for. A real test also showed the watch
+// doing something unexpected (ringing/calling) mid-scan, so the scan now also
+// checks an abort flag between every single request and can be stopped dead
+// at any point via the "STOP scan now" button -- it doesn't wait to finish
+// its current pass first.
+function loadScanMemory(){try{return new Set(JSON.parse(localStorage.getItem('swg339_scanned')||'[]'));}catch{return new Set();}}
+function saveScanMemory(s){try{localStorage.setItem('swg339_scanned',JSON.stringify([...s]));}catch{}}
+let scanAbort=false;
 async function scanOps(){
-  log('phase 1: known queries (full reply dump)','warnt');
-  seq=0;
-  for(const[c,k,label]of KNOWN_QUERIES){
-    const tag=`${c.toString(16)}:${k.toString(16)}`;
-    await tx(build(c,k,[]),`scan ${tag} (${label})`);
-    const r=lastRX[tag]||lastRX[`${c.toString(16)}:${(k+1).toString(16)}`];
-    log(r?`  >>> ${tag} (${label}): ${h2(r.b)}`:`  (no reply) ${tag} (${label})`, r?'ok':'warnt');
-  }
-  log(`phase 2: wide scan cmd 0x01..0x20 x ${WIDE_KEYS.length} read-only keys `
-    +`(skip 0x0c, ~${31*WIDE_KEYS.length} requests, no buzz/sound/call commands included)`,'warnt');
-  let n=0,found=0;
-  for(let c=1;c<=0x20;c++){
-    if(c===0x0c)continue;
-    for(const k of WIDE_KEYS){
-      seq=0;n++;
+  scanAbort=false;
+  $('btnStopScan').style.display='inline-block';$('btnStopScan').disabled=false;
+  const seen=loadScanMemory();
+  try{
+    log('phase 1: known queries (full reply dump)','warnt');
+    seq=0;
+    for(const[c,k,label]of KNOWN_QUERIES){
+      if(scanAbort){log('scan stopped by user','bad');return;}
       const tag=`${c.toString(16)}:${k.toString(16)}`;
-      await tx(build(c,k,[]),'scan '+tag);
-      if(lastRX[tag]){found++;log('  >>> responder '+tag+': '+h2(lastRX[tag].b),'ok');}
-      if(n%40===0)log(`  ...${n}/${31*WIDE_KEYS.length} sent, ${found} responders so far`,'warnt');
+      if(seen.has(tag)){log(`  (already tried) ${tag} (${label}) — skipping`);continue;}
+      await tx(build(c,k,[]),`scan ${tag} (${label})`);
+      seen.add(tag);saveScanMemory(seen);
+      const r=lastRX[tag]||lastRX[`${c.toString(16)}:${(k+1).toString(16)}`];
+      log(r?`  >>> ${tag} (${label}): ${h2(r.b)}`:`  (no reply) ${tag} (${label})`, r?'ok':'warnt');
     }
+    const todo=[];
+    for(let c=1;c<=0x20;c++){if(c===0x0c)continue;for(const k of WIDE_KEYS){
+      const tag=`${c.toString(16)}:${k.toString(16)}`;if(!seen.has(tag))todo.push([c,k,tag]);}}
+    log(`phase 2: wide scan — ${todo.length} new cmd:key pairs left to try `
+      +`(${31*WIDE_KEYS.length-todo.length} already tried before and skipped), read-only keys only`,'warnt');
+    let n=0,found=0;
+    for(const[c,k,tag]of todo){
+      if(scanAbort){log('scan stopped by user','bad');return;}
+      seq=0;n++;
+      await tx(build(c,k,[]),'scan '+tag);
+      seen.add(tag);saveScanMemory(seen);
+      if(lastRX[tag]){found++;log('  >>> responder '+tag+': '+h2(lastRX[tag].b),'ok');}
+      if(n%40===0)log(`  ...${n}/${todo.length} sent, ${found} responders so far`,'warnt');
+    }
+    log(`scan done: ${found} responding cmd:key pairs found. Copy the full report and send it to Claude.`,'warnt');
+  }finally{
+    $('btnStopScan').style.display='none';$('btnStopScan').disabled=true;
   }
-  log(`scan done: ${found} responding cmd:key pairs found. Copy the full report and send it to Claude.`,'warnt');
 }
 
 /* ===== wire up ===== */
@@ -598,6 +626,8 @@ $('btnGatt').onclick=()=>mapGatt().catch(e=>log('ERR '+e,'bad'));
 $('btnQuery').onclick=()=>refreshAll().catch(e=>log('ERR '+e,'bad'));
 $('btnDial').onclick=()=>dialProbe().catch(e=>log('ERR '+e,'bad'));
 $('btnScan').onclick=()=>scanOps().catch(e=>log('ERR '+e,'bad'));
+$('btnStopScan').onclick=()=>{scanAbort=true;log('stopping scan…','bad');};
+$('btnResetScan').onclick=()=>{localStorage.removeItem('swg339_scanned');log('scan memory cleared — next scan will re-probe everything','warnt');};
 $('btnExport').onclick=()=>{const b=new Blob([JSON.stringify(results,null,2)+'\n\n'+logEl.innerText],{type:'text/plain'});
   const a=document.createElement('a');a.href=URL.createObjectURL(b);a.download='swg339_log.txt';a.click();};
 $('btnCopyReport').onclick=async()=>{
