@@ -96,7 +96,12 @@
       <button class="act" id="btnTime" disabled>Set time = now</button>
       <button class="act" id="btnFind" disabled>Find watch (buzz)</button>
       <button class="act" id="btnMusic" disabled>Music: play/pause</button>
-      <button class="act" id="btnCam" disabled>Camera mode</button>
+      <button class="act" id="btnCam" disabled>Open watch's remote-shutter screen</button>
+      <div class="note">This is the "remote camera" screen: it's meant to pair with the Denver/Smart Life
+        Plus app having its camera open on the phone at the same time — the watch shows a shutter
+        button, and tapping it on the watch snaps the photo in that app. Tapping this button alone
+        (with no camera app open) just toggles that screen on the watch; it does not take a photo by
+        itself. Tap again (or wait) to close it.</div>
     </div>
   </section>
 
@@ -300,10 +305,22 @@ function buildFace(){
   $('btnDownload').disabled=false;$('btnSend').disabled=!connected;
   faceStatus();
 }
-$('fFile').onchange=e=>{const f=e.target.files[0];if(!f)return;const img=new Image();
+async function loadPhoto(file){
+  $('fStatus').textContent='Processing photo…';
+  let bmp=null;
+  // Decode straight to a small bitmap instead of full phone-camera resolution
+  // (a 12MP photo can take seconds to decode+redraw; we only need ~640px).
+  if('createImageBitmap' in window){
+    try{ bmp=await createImageBitmap(file,{resizeWidth:640,resizeHeight:640,resizeQuality:'medium'}); }
+    catch(e){ log('fast photo decode unavailable, using fallback','warnt'); }
+  }
+  if(bmp){ srcImg=bmp; drawFit(); $('btnPack').disabled=false; buildFace(); return; }
+  const img=new Image();
   img.onload=()=>{srcImg=img;drawFit();$('btnPack').disabled=false;buildFace();};
   img.onerror=()=>log('could not load that image file — try a jpg/png','bad');
-  img.src=URL.createObjectURL(f);};
+  img.src=URL.createObjectURL(file);
+}
+$('fFile').onchange=e=>{const f=e.target.files[0];if(!f)return;loadPhoto(f).catch(err=>log('ERR loading photo: '+err,'bad'));};
 $('fFit').onchange=()=>{if(srcImg){drawFit();buildFace();}};
 $('fSlot').onchange=()=>{if(srcImg)buildFace();};
 function drawFit(){const W=360,H=360,mode=$('fFit').value;ctx.fillStyle='#000';ctx.fillRect(0,0,W,H);
@@ -383,7 +400,12 @@ $('btnNotify').onclick=()=>notify().catch(e=>log('ERR '+e,'bad'));
 $('btnTime').onclick=()=>tx(setTimeFrame(),'set time').catch(e=>log('ERR '+e,'bad'));
 $('btnFind').onclick=()=>tx(build(0x05,0x50,[]),'find watch').catch(e=>log('ERR '+e,'bad'));
 $('btnMusic').onclick=()=>tx(build(0x0e,0xf2,[1]),'music').catch(e=>log('ERR '+e,'bad'));
-$('btnCam').onclick=()=>tx(build(0x04,0x46,[1]),'camera').catch(e=>log('ERR '+e,'bad'));
+let camOpen=false;
+$('btnCam').onclick=()=>{
+  camOpen=!camOpen;
+  $('btnCam').textContent = camOpen ? "Close watch's remote-shutter screen" : "Open watch's remote-shutter screen";
+  tx(build(0x04,0x46,[camOpen?1:0]),'camera '+(camOpen?'open':'close')).catch(e=>log('ERR '+e,'bad'));
+};
 $('btnGatt').onclick=()=>mapGatt().catch(e=>log('ERR '+e,'bad'));
 $('btnQuery').onclick=()=>refreshAll().catch(e=>log('ERR '+e,'bad'));
 $('btnDial').onclick=()=>dialProbe().catch(e=>log('ERR '+e,'bad'));
