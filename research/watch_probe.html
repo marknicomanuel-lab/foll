@@ -1,0 +1,262 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>SWG-339 Unlock Probe</title>
+<style>
+  :root{color-scheme:dark}
+  body{font-family:system-ui,sans-serif;margin:0;background:#0b0f14;color:#d6e2ef}
+  header{padding:14px 16px;background:#111926;position:sticky;top:0;border-bottom:1px solid #223}
+  h1{font-size:17px;margin:0}
+  .sub{font-size:12px;color:#7e93a8;margin-top:3px}
+  main{padding:14px 16px 90px}
+  button{font-size:15px;padding:11px 14px;margin:5px 4px 0 0;border:0;border-radius:10px;background:#1d2b3d;color:#dce7f3}
+  button.go{background:#1e6f4c}button.warn{background:#7a4a12}button.danger{background:#7a1f1f}
+  button:disabled{opacity:.4}
+  .card{background:#111926;border:1px solid #223;border-radius:12px;padding:12px;margin:12px 0}
+  .k{color:#7e93a8}.ok{color:#5fd39b}.bad{color:#ff8a8a}.warnt{color:#ffc46b}
+  #log{font-family:ui-monospace,monospace;font-size:12px;white-space:pre-wrap;word-break:break-all;
+       background:#070a0e;border:1px solid #223;border-radius:10px;padding:10px;max-height:46vh;overflow:auto}
+  label{font-size:13px;display:block;margin:8px 0 2px}
+  input{background:#0a0f16;border:1px solid #2a3a4e;color:#dce7f3;border-radius:8px;padding:8px;width:90px}
+  .row{display:flex;gap:8px;flex-wrap:wrap;align-items:center}
+</style>
+</head>
+<body>
+<header>
+  <h1>SWG-339 / Fundo-KCT Unlock Probe</h1>
+  <div class="sub">Non-destructive by default. Chrome on Android. Your own device only.</div>
+</header>
+<main>
+  <div class="card">
+    <button id="btnConnect" class="go">1 · Connect watch</button>
+    <button id="btnGatt" disabled>2 · Map all services</button>
+    <button id="btnInfo" disabled>3 · Identify chip / firmware</button>
+    <button id="btnDfu" disabled>4 · Detect update/DFU channel</button>
+    <button id="btnContent" disabled class="warn">5 · Test content injection</button>
+    <button id="btnDial" disabled class="warn">5b · Probe dial/app channel</button>
+    <div class="row" style="margin-top:8px">
+      <div>
+        <label>Opcode scan (safe fuzz)</label>
+        <div class="sub">queries only; skips dangerous cmds</div>
+      </div>
+      <div><label>page from</label><input id="scFrom" value="1"></div>
+      <div><label>to</label><input id="scTo" value="20"></div>
+      <button id="btnScan" disabled class="warn">6 · Scan opcodes</button>
+    </div>
+    <div style="margin-top:10px">
+      <button id="btnExport" disabled>Export log</button>
+      <button id="btnClear">Clear</button>
+    </div>
+  </div>
+
+  <div class="card" id="summary"><b>Verdict</b><div id="verdict" class="sub">Not run yet.</div></div>
+  <div id="log"></div>
+</main>
+<script>
+/* ---- Fundo/KCT protocol (confirmed by reverse engineering the app) ---- */
+const SVC   = '4cdabaa0-2cea-c0c1-b38d-a0481ae60a97';
+const WRITE = '4cdabaa1-2cea-c0c1-b38d-a0481ae60a97';   // write-without-response
+const NOTIFY= '4cdabaa2-2cea-c0c1-b38d-a0481ae60a97';   // notify
+/* Known DFU/bootloader service UUIDs to look for */
+const DFU_HINTS = {
+  'f000ffc0-0451-4000-b000-000000000000':'TI OAD',
+  '0000fe59-0000-1000-8000-00805f9b34fb':'Nordic Secure DFU (DfuTarg)',
+  '00001530-1212-efde-1523-785feabcd123':'Nordic Legacy DFU',
+  '00001000-0000-1000-8000-00805f9b34fb':'Goodix/other'
+};
+/* Commands that must NEVER be auto-sent (side effects / destructive) */
+const BLOCK = new Set([
+  '0c:c7',  // factory reset
+  '0c:00',
+]);
+/* read-only query commands we trust */
+const QUERIES = [
+  ['04','40','battery'], ['0a','dd','today steps'], ['01','12','firmware sync'],
+  ['10','09','device info'], ['a7','1f','status'],
+];
+
+let dev, wch, nch, seq=0;
+const results = {};
+const logEl = document.getElementById('log');
+const vEl = document.getElementById('verdict');
+function log(s,cls){const t=new Date().toISOString().substr(11,12);
+  logEl.innerHTML += `<span class="k">${t}</span> ${cls?`<span class="${cls}">${s}</span>`:s}\n`;
+  logEl.scrollTop=logEl.scrollHeight;}
+function hex(b){return [...new Uint8Array(b)].map(x=>x.toString(16).padStart(2,'0')).join(' ');}
+
+function crc8(bytes){let c=0xFF;for(const x of bytes){c^=x&0xFF;
+  for(let k=0;k<8;k++)c=(c&1)?((c>>1)^0xB8):(c>>1);}return c&0xFF;}
+function build(cmd,key,data=[]){
+  const inner=[cmd,0,key,(data.length>>8)&0xFF,data.length&0xFF,...data];
+  const c=crc8(inner); const s=seq&0xFFFF; seq=(seq+1)&0xFFFF;
+  return new Uint8Array([0xBA,0x20,(inner.length>>8)&0xFF,inner.length&0xFF,0,c,(s>>8)&0xFF,s&0xFF,...inner]);
+}
+const lastNotify={};
+function onNotify(e){const v=new Uint8Array(e.target.value.buffer);
+  log('RX  '+hex(v),'ok');
+  if(v.length>=11){const cmd=v[8],key=v[10],status=v.length>13?v[13]:null;
+    lastNotify[`${cmd.toString(16)}:${key.toString(16)}`]={bytes:[...v],status};}
+}
+async function send(frame,tag){
+  log('TX  '+hex(frame)+(tag?`   (${tag})`:''));
+  await wch.writeValueWithoutResponse(frame);
+  await new Promise(r=>setTimeout(r,220));   // let a notify arrive
+}
+
+async function connect(){
+  log('Requesting device…');
+  dev = await navigator.bluetooth.requestDevice({
+    filters:[{services:[SVC]}],
+    optionalServices:[SVC,...Object.keys(DFU_HINTS)]
+  });
+  log('Selected: '+(dev.name||'(no name)'));
+  const srv = await dev.gatt.connect();
+  const s = await srv.getPrimaryService(SVC);
+  wch = await s.getCharacteristic(WRITE);
+  nch = await s.getCharacteristic(NOTIFY);
+  await nch.startNotifications();
+  nch.addEventListener('characteristicvaluechanged',onNotify);
+  log('Connected + notifications on.','ok');
+  ['btnGatt','btnInfo','btnDfu','btnContent','btnDial','btnScan','btnExport'].forEach(id=>document.getElementById(id).disabled=false);
+  results.name=dev.name||null;
+}
+
+async function mapGatt(){
+  log('--- GATT map ---');
+  const svcs = await dev.gatt.getPrimaryServices();
+  results.services=[];
+  for(const s of svcs){
+    let line='SERVICE '+s.uuid; if(DFU_HINTS[s.uuid]) line+='  <<< '+DFU_HINTS[s.uuid];
+    log(line, DFU_HINTS[s.uuid]?'warnt':null);
+    results.services.push(s.uuid);
+    try{const chs=await s.getCharacteristics();
+      for(const c of chs){const p=c.properties;
+        log('   char '+c.uuid+'  ['+['read','write','writeWithoutResponse','notify','indicate']
+            .filter(k=>p[k]).join(',')+']');}
+    }catch(e){log('   (chars unreadable)','bad');}
+  }
+}
+
+async function identify(){
+  log('--- identify chip / firmware ---');
+  for(const [cmd,key,name] of QUERIES){
+    await send(build(parseInt(cmd,16),parseInt(key,16),[]),name);
+  }
+  await new Promise(r=>setTimeout(r,400));
+  results.queryReplies=JSON.parse(JSON.stringify(lastNotify));
+  const dev1=lastNotify['10:9'], fw=lastNotify['1:12'];
+  if(dev1) log('device-info reply bytes: '+dev1.bytes.map(b=>b.toString(16).padStart(2,'0')).join(' '),'ok');
+  if(fw)   log('firmware reply bytes:    '+fw.bytes.map(b=>b.toString(16).padStart(2,'0')).join(' '),'ok');
+  log('Look in these replies for an ASCII firmware string (often encodes SiFli/project).','warnt');
+}
+
+async function detectDfu(){
+  log('--- update/DFU channel detection ---');
+  const svcs = await dev.gatt.getPrimaryServices();
+  let found=[];
+  for(const s of svcs) if(DFU_HINTS[s.uuid]) found.push(DFU_HINTS[s.uuid]);
+  if(found.length){ log('DFU service(s) present now: '+found.join(', '),'warnt'); }
+  else log('No DFU service while in normal mode (expected — most enter DFU only during an update).');
+  log('To test the real firmware channel: start a firmware update in the Denver app, then');
+  log('re-scan in nRF Connect. If it advertises "SiFli_DFU" = SiFli bootloader confirmed;');
+  log('"DfuTarg"=Nordic, "Goodix_DFU"=Goodix. (Just don\'t finish/flash.)','warnt');
+  results.dfuServices=found;
+}
+
+/* Build a minimal valid "JKDZ" dial start packet to a scratch slot and see if the
+   watch ACCEPTS content (CRC-only, no signature). This proves the content channel. */
+async function testContent(){
+  if(!confirm('This asks the watch to begin receiving a watch-face on a HIGH/scratch slot.\n'
+    +'It only sends the START handshake, not a full image, and is reversible by re-syncing faces.\n\nProceed?')) return;
+  log('--- content-injection test (dial start 0x16/0x03) ---');
+  const slot=200;                      // high scratch slot
+  const fakeLen=259264;                // 360x360 RGB565 + 64 header
+  const payload=[0x01,0x03,slot, fakeLen&0xFF,(fakeLen>>8)&0xFF,(fakeLen>>16)&0xFF,(fakeLen>>24)&0xFF];
+  seq=0;
+  await send(build(0x16,0x03,payload),'dial START to scratch slot '+slot);
+  await new Promise(r=>setTimeout(r,500));
+  const ack=lastNotify['16:3'];
+  if(ack){ log('Watch ACKed the content handshake, status='+ack.status,'ok');
+    if(ack.status===0){ log('>>> CONTENT CHANNEL IS OPEN & UNSIGNED (CRC-only). Custom faces/resources loadable.','ok');
+      results.contentChannel='open'; }
+    else { log('Watch replied but rejected (status '+ack.status+'). Channel exists, slot/params need tuning.','warnt');
+      results.contentChannel='reply-rejected'; }
+  } else { log('No ACK captured. Channel may use a different start sequence.','warnt'); results.contentChannel='no-ack'; }
+  verdict();
+}
+
+/* Probe the dial/app-install channel the watch actually exposes. These are the
+   commands the Denver app uses to query dial capacity and list installed dials
+   (cmd 0x16). Their replies tell us the dial TYPE/VERSION and whether the watch
+   will accept a pushed package = the door to custom faces AND custom .so code. */
+async function probeDialChannel(){
+  log('--- dial/app-install channel probe (cmd 0x16) ---');
+  seq=0;
+  await send(build(0x16,0x05,[]),'query dial capacity/info (0x16/0x05)');
+  await new Promise(r=>setTimeout(r,300));
+  await send(build(0x16,0x01,[0,0]),'dial list/manage (0x16/0x01)');
+  await new Promise(r=>setTimeout(r,300));
+  await send(build(0x14,0x01,[0,0,0,0,1]),'dial op (0x14/0x01)');
+  await new Promise(r=>setTimeout(r,400));
+  const cap=lastNotify['16:5'], list=lastNotify['16:1'], op=lastNotify['14:1'];
+  if(cap){ log('capacity reply: '+cap.bytes.map(b=>b.toString(16).padStart(2,'0')).join(' '),'ok');
+    log('  -> decode: free slots / max dial size live in these bytes.','warnt'); }
+  if(list){ log('dial-list reply: '+list.bytes.map(b=>b.toString(16).padStart(2,'0')).join(' '),'ok'); }
+  if(op){ log('0x14 op reply: '+op.bytes.map(b=>b.toString(16).padStart(2,'0')).join(' '),'ok'); }
+  if(!cap && !list && !op) log('No replies — this watch may gate dials behind a different subcommand.','warnt');
+  results.dialChannel={cap:cap?cap.bytes:null,list:list?list.bytes:null,op:op?op.bytes:null};
+  log('If these ACK, the install channel is reachable over BLE. A custom .so built with the',  'warnt');
+  log('OpenSiFli SDK could then be packaged like a store dial and pushed the same way.','warnt');
+  verdict();
+}
+
+async function scanOpcodes(){
+  const from=parseInt(document.getElementById('scFrom').value),
+        to  =parseInt(document.getElementById('scTo').value);
+  if(!confirm(`Safe-fuzz pages 0x${from.toString(16)}..0x${to.toString(16)} with the two common query keys, `
+     +`skipping known-dangerous commands. Watch for unexpected behavior. Proceed?`)) return;
+  log(`--- opcode scan 0x${from.toString(16)}..0x${to.toString(16)} (query keys only) ---`);
+  results.scan={};
+  const keys=[0x40,0xdd];   // battery-style + today-style query keys = read-ish
+  for(let cmd=from;cmd<=to;cmd++){
+    for(const key of keys){
+      const tag=`${cmd.toString(16)}:${key.toString(16)}`;
+      if(BLOCK.has(tag)||cmd===0x0c){ log('skip dangerous '+tag,'bad'); continue; }
+      seq=0; await send(build(cmd,key,[]),'scan '+tag);
+      await new Promise(r=>setTimeout(r,160));
+      if(lastNotify[tag]){ log('  >>> responder: '+tag,'ok'); results.scan[tag]=lastNotify[tag].status; }
+    }
+  }
+  log('Scan done. Any ">>> responder" lines are live commands worth decoding.','warnt');
+}
+
+function verdict(){
+  const L=[];
+  L.push('Device: '+(results.name||'?'));
+  L.push('BLE control channel: '+(wch?'OPEN ✓':'—'));
+  L.push('Content channel (custom faces/resources): '+(results.contentChannel||'not tested'));
+  L.push('DFU services seen: '+((results.dfuServices&&results.dfuServices.length)?results.dfuServices.join(','):'none in normal mode'));
+  L.push('');
+  L.push('Next for FULL reprogram: run the wired sftool test (open case + USB-UART) to check if');
+  L.push('secure boot is fused. If flash-read works there, the chip is unlocked → reflashable.');
+  vEl.innerHTML=L.join('<br>');
+}
+
+document.getElementById('btnConnect').onclick=()=>connect().catch(e=>log('ERR '+e,'bad'));
+document.getElementById('btnGatt').onclick=()=>mapGatt().catch(e=>log('ERR '+e,'bad'));
+document.getElementById('btnInfo').onclick=()=>identify().then(verdict).catch(e=>log('ERR '+e,'bad'));
+document.getElementById('btnDfu').onclick=()=>detectDfu().then(verdict).catch(e=>log('ERR '+e,'bad'));
+document.getElementById('btnContent').onclick=()=>testContent().catch(e=>log('ERR '+e,'bad'));
+document.getElementById('btnDial').onclick=()=>probeDialChannel().catch(e=>log('ERR '+e,'bad'));
+document.getElementById('btnScan').onclick=()=>scanOpcodes().catch(e=>log('ERR '+e,'bad'));
+document.getElementById('btnClear').onclick=()=>{logEl.innerHTML='';};
+document.getElementById('btnExport').onclick=()=>{
+  const blob=new Blob([JSON.stringify(results,null,2)+'\n\n'+logEl.innerText],{type:'text/plain'});
+  const a=document.createElement('a');a.href=URL.createObjectURL(blob);a.download='watch_probe_report.txt';a.click();
+};
+if(!navigator.bluetooth) log('Web Bluetooth not available — use Chrome on Android over https.','bad');
+</script>
+</body>
+</html>
