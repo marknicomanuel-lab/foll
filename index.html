@@ -168,7 +168,25 @@ function crc8(b){let c=0xFF;for(const x of b){c^=x&0xFF;for(let k=0;k<8;k++)c=(c
 function build(cmd,key,data=[]){const inner=[cmd,0,key,(data.length>>8)&0xFF,data.length&0xFF,...data];
   const c=crc8(inner),s=seq&0xFFFF;seq=(seq+1)&0xFFFF;
   return new Uint8Array([0xBA,0x20,(inner.length>>8)&0xFF,inner.length&0xFF,0,c,(s>>8)&0xFF,s&0xFF,...inner]);}
-const utf16le=s=>{const o=[];for(const ch of s){const c=ch.codePointAt(0);o.push(c&0xFF,(c>>8)&0xFF);}return o;};
+function utf16le(s){
+  // Proper UTF-16LE: code points above U+FFFF (most emoji) need a surrogate
+  // PAIR (2 code units), not a truncated single unit. The previous version
+  // truncated emoji to their low 16 bits, which a live capture confirmed
+  // produces wrong bytes (U+1F44B "👋" sent as the single unit 0xF44B
+  // instead of the surrogate pair 0xD83D,0xDC4B).
+  const o=[];
+  for(const ch of s){
+    let c=ch.codePointAt(0);
+    if(c>0xFFFF){
+      c-=0x10000;
+      const hi=0xD800+(c>>10), lo=0xDC00+(c&0x3FF);
+      o.push(hi&0xFF,(hi>>8)&0xFF, lo&0xFF,(lo>>8)&0xFF);
+    }else{
+      o.push(c&0xFF,(c>>8)&0xFF);
+    }
+  }
+  return o;
+}
 
 function onRX(e){const v=new Uint8Array(e.target.value.buffer);log('RX '+h2(v),'ok');
   if(v.length>=11){const cmd=v[8],key=v[10];lastRX[`${cmd.toString(16)}:${key.toString(16)}`]={b:[...v]};}}
@@ -211,10 +229,32 @@ async function refreshAll(){
   for(const [c,k,n] of [[0x04,0x40,'battery'],[0x0a,0xdd,'today'],[0x01,0x12,'firmware'],[0x10,0x09,'devinfo'],[0x16,0x05,'dialcap']])
     await tx(build(c,k,[]),n);
   await new Promise(r=>setTimeout(r,400));
-  const bat=lastRX['4:40'];   if(bat){const d=bat.b.slice(13);const pct=d.find(x=>x>0&&x<=100);$('iBatt').textContent=(pct??d[0]??'?')+' %';}
-  const tod=lastRX['a:dd'];   if(tod){const d=tod.b.slice(13);const st=(d[0]|(d[1]<<8)|(d[2]<<16)|(d[3]<<24))>>>0;$('iSteps').textContent=st.toLocaleString();}
-  const fw=lastRX['1:12']||lastRX['10:9']; if(fw){const s=asciiRun(fw.b);$('iFw').textContent=s||('bytes '+h2(fw.b.slice(0,8)));}
-  const dc=lastRX['16:5'];    if(dc){$('iDial').textContent='reply '+h2(dc.b.slice(13,17))+'…';}
+  // NOTE: the watch replies to a "getter" query using key = request_key + 1
+  // (confirmed from a live capture: battery 0x04/0x40 -> reply key 0x41;
+  // firmware 0x01/0x12 -> reply key 0x13). An action/ack-style command
+  // (notify, devinfo, dial-capacity) echoes back the SAME key instead.
+  // So we look up both forms and prefer whichever one actually has data.
+  function pick(cmdHex,reqKeyHex){
+    const a=lastRX[`${cmdHex}:${reqKeyHex}`], b=lastRX[`${cmdHex}:${(parseInt(reqKeyHex,16)+1).toString(16)}`];
+    const dlenOf=e=>e?((e.b[11]<<8)|e.b[12]):-1;
+    if(b && dlenOf(b)>0) return b;
+    if(a && dlenOf(a)>0) return a;
+    return b||a||null;
+  }
+  const bat=pick('4','40');
+  if(bat){const d=bat.b.slice(13);
+    if(d.length>=1){$('iBatt').textContent=d[0]+' %'+(d[1]?' (charging)':'');}
+    else $('iBatt').textContent='no data';}
+  const tod=pick('a','dd');
+  if(tod){const d=tod.b.slice(13);
+    if(d.length>=4){const st=(d[0]|(d[1]<<8)|(d[2]<<16)|(d[3]<<24))>>>0;$('iSteps').textContent=st.toLocaleString();}
+    else $('iSteps').textContent='0 (no data yet today)';}
+  const fw=pick('1','12');
+  if(fw){const d=fw.b.slice(13);
+    if(d.length>=4){const ver=d.slice(-4).join('.');$('iFw').textContent='v'+ver+'  (raw: '+h2(d)+')';}
+    else $('iFw').textContent=asciiRun(fw.b)||('bytes '+h2(fw.b.slice(0,8)));}
+  const dc=lastRX['16:5'];
+  if(dc){const d=dc.b.slice(13); $('iDial').textContent = d.length? h2(d) : 'empty reply (try Diagnostics → Dial/app channel for the real list)';}
 }
 
 /* ===== control commands ===== */
