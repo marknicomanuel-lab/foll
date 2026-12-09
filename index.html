@@ -140,7 +140,7 @@
       <button class="act" id="btnGatt" disabled>Full GATT map (chip info, every value)</button>
       <button class="act" id="btnQuery" disabled>Query data</button>
       <button class="act warn" id="btnDial" disabled>Dial/app channel</button>
-      <button class="act warn" id="btnScan" disabled>Full feature scan (~2-3 min)</button>
+      <button class="act warn" id="btnScan" disabled>Full feature scan (~1 min, read-only)</button>
       <button class="act" id="btnExport">Export log</button>
       <button class="act go" id="btnCopyReport">Copy full report to clipboard</button>
       <div class="note">"Full GATT map" reads every service/characteristic/descriptor the watch exposes — including
@@ -150,8 +150,12 @@
         install channel accepts pushes over BLE — the door to
         custom faces and custom .so code. "Full feature scan" queries every confirmed read-only command
         from our research (battery, today's stats, device info, dial list, etc. — full reply dumped),
-        then sweeps a wide cmd × key space to find any endpoints we haven't mapped yet. Always skips the
-        factory-reset command. Takes a couple minutes — when it's done, tap "Copy full report" and send
+        then sweeps the cmd space against ONLY query-style keys to find endpoints we haven't mapped yet.
+        It deliberately never sends anything that could buzz the watch, beep, change the screen, or
+        ring/call the phone (find-watch, camera, notifications, alarms, music, contacts, factory-reset
+        are all excluded) — a real test caught the old version accidentally buzzing the watch for real
+        mid-scan, so the key list was cut down to read-only ones only. Takes under a minute — when it's
+        done, tap "Copy full report" and send
         it to Claude so we can wire up whatever new replies it finds. "Copy full report"
         puts everything (status, decoded values, last RX/TX, full log) on your clipboard in one tap — just
         paste it straight into the chat with Claude, no scrolling/selecting needed.</div>
@@ -505,10 +509,19 @@ const KNOWN_QUERIES=[
   [0x02,0x62,'status query (y)'],[0x02,0x64,'status query (z)'],
   [0xa7,0x1f,'status query (v)'],[0x16,0x05,'dial capacity'],[0x16,0x01,'dial list']
 ];
-// Every key byte that appears anywhere in the protocol docs, used to probe
-// the rest of the command (cmd) space for endpoints we haven't mapped yet.
-const WIDE_KEYS=[0x01,0x03,0x05,0x09,0x12,0x1f,0x20,0x22,0x33,0x34,0x40,0x42,0x44,
-  0x46,0x48,0x50,0x52,0x60,0x62,0x64,0x66,0x70,0xa0,0xdd,0xf1,0xf2];
+// Only genuinely read-only query-style key bytes go in here. A real capture
+// proved this matters: an earlier version of this scan included 0x50 and 0x46
+// in its probe list, and since the scan also loops the outer "cmd" byte
+// through 1..0x20, it ended up actually SENDING cmd 0x05/key 0x50 -- the real
+// "Find watch (buzz)" command -- and cmd 0x04/key 0x46 -- the real camera
+// toggle -- as a side effect of just probing for unknown endpoints. Every key
+// documented as a setter/action (buzz, camera, notification, find-phone/
+// anti-lost which can ring the phone, alarms, contacts, music, shutter,
+// reminders) is deliberately left OUT of this list so the scan can never
+// make the watch buzz, beep, light up, or ring/call the phone on its own.
+// Known action commands are still reachable, but only one at a time, from
+// their own dedicated buttons where you choose to trigger them.
+const WIDE_KEYS=[0x01,0x03,0x05,0x09,0x12,0x1f,0xdd];
 async function scanOps(){
   log('phase 1: known queries (full reply dump)','warnt');
   seq=0;
@@ -518,7 +531,8 @@ async function scanOps(){
     const r=lastRX[tag]||lastRX[`${c.toString(16)}:${(k+1).toString(16)}`];
     log(r?`  >>> ${tag} (${label}): ${h2(r.b)}`:`  (no reply) ${tag} (${label})`, r?'ok':'warnt');
   }
-  log(`phase 2: wide scan cmd 0x01..0x20 x ${WIDE_KEYS.length} keys (skip 0x0c, ~${31*WIDE_KEYS.length} requests)`,'warnt');
+  log(`phase 2: wide scan cmd 0x01..0x20 x ${WIDE_KEYS.length} read-only keys `
+    +`(skip 0x0c, ~${31*WIDE_KEYS.length} requests, no buzz/sound/call commands included)`,'warnt');
   let n=0,found=0;
   for(let c=1;c<=0x20;c++){
     if(c===0x0c)continue;
