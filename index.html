@@ -57,8 +57,13 @@
     <div class="card">
       <h2>Connection</h2>
       <button class="act go" id="btnConnect">Connect watch</button>
+      <button class="act" id="btnConnectAll">Connect (show ALL nearby devices)</button>
       <button class="act" id="btnDisc" disabled>Disconnect</button>
-      <div class="note">Pairs over Bluetooth to the KCT service. Everything here is non-destructive unless clearly marked.</div>
+      <div class="note">Pairs over Bluetooth to the KCT service. Everything here is non-destructive unless clearly marked.
+        If "Connect watch" finds nothing, <b>close the Denver / Smart Life Plus app completely first</b>
+        (swipe it away from Recent Apps — not just back out of it). BLE devices usually allow only one
+        connection at a time, so the watch stops advertising itself while that app is attached to it.
+        Still nothing? Try "show ALL nearby devices" and pick your watch by name from the full list.</div>
     </div>
     <div class="card">
       <h2>Live device info</h2>
@@ -171,10 +176,22 @@ async function tx(frame,tag){log('TX '+h2(frame)+(tag?`  (${tag})`:''));
   await wch.writeValueWithoutResponse(frame);await new Promise(r=>setTimeout(r,180));}
 
 /* ===== connection ===== */
-async function connect(){
-  dev=await navigator.bluetooth.requestDevice({filters:[{services:[SVC]}],optionalServices:[SVC]});
+async function connect(opts){
+  const reqOpts = opts?.acceptAll
+    ? {acceptAllDevices:true, optionalServices:[SVC]}
+    : {filters:[{services:[SVC]}], optionalServices:[SVC]};
+  log('requesting device… ('+(opts?.acceptAll?'showing ALL nearby devices':'filtered to watch service')+')');
+  dev=await navigator.bluetooth.requestDevice(reqOpts);
+  log('picked: '+(dev.name||'(unnamed device)'));
   dev.addEventListener('gattserverdisconnected',()=>{connected=false;ui();log('disconnected','warnt');});
-  const s=await dev.gatt.connect(),svc=await s.getPrimaryService(SVC);
+  const s=await dev.gatt.connect();
+  let svc;
+  try{
+    svc=await s.getPrimaryService(SVC);
+  }catch(e){
+    throw new Error('Connected to "'+(dev.name||'device')+'" but it has no KCT watch service. '
+      +'Wrong device picked, or this isn\'t the SWG-339. ('+e.message+')');
+  }
   wch=await svc.getCharacteristic(WRITE);nch=await svc.getCharacteristic(NOTIFY);
   await nch.startNotifications();nch.addEventListener('characteristicvaluechanged',onRX);
   connected=true;$('iName').textContent=dev.name||'(unnamed)';results.name=dev.name;ui();
@@ -284,6 +301,7 @@ document.querySelectorAll('nav button').forEach(b=>b.onclick=()=>{
   document.querySelectorAll('nav button').forEach(x=>x.classList.remove('active'));b.classList.add('active');
   document.querySelectorAll('section').forEach(s=>s.classList.remove('active'));$(b.dataset.t).classList.add('active');});
 $('btnConnect').onclick=()=>connect().catch(e=>log('ERR '+e,'bad'));
+$('btnConnectAll').onclick=()=>connect({acceptAll:true}).catch(e=>log('ERR '+e,'bad'));
 $('btnDisc').onclick=()=>{dev?.gatt.disconnect();};
 $('btnRefresh').onclick=()=>refreshAll().catch(e=>log('ERR '+e,'bad'));
 $('btnNotify').onclick=()=>notify().catch(e=>log('ERR '+e,'bad'));
