@@ -43,6 +43,7 @@
 <header>
   <h1><span class="dot" id="dot"></span> SWG-339 Toolkit <span class="pill">SiFli SF32LB52x</span></h1>
   <div class="sub" id="hsub">Not connected · Chrome on Android · your own device</div>
+  <div id="banner" style="display:none;margin-top:8px;padding:8px 10px;border-radius:8px;font-size:12.5px;line-height:1.5"></div>
 </header>
 <nav>
   <button data-t="home" class="active">Status</button>
@@ -129,9 +130,11 @@
       <div class="note">“Dial/app channel” tests whether the install channel accepts pushes over BLE — the door to
         custom faces and custom .so code. Opcode scan skips the factory-reset command.</div>
     </div>
-    <div id="log"></div>
   </section>
 </main>
+<div id="log" style="position:fixed;left:0;right:0;bottom:0;max-height:38vh;overflow:auto;
+  font-family:ui-monospace,monospace;font-size:11px;white-space:pre-wrap;word-break:break-all;
+  background:#070b10;border-top:1px solid #1b2a3c;padding:9px 12px;z-index:6"></div>
 
 <script>
 /* ===== Confirmed Fundo/KCT protocol ===== */
@@ -141,9 +144,18 @@ const SVC='4cdabaa0-2cea-c0c1-b38d-a0481ae60a97',
 let dev,wch,nch,seq=0,connected=false;
 const lastRX={}; const results={};
 const $=id=>document.getElementById(id);
-const logEl=$('log');
+const logEl=$('log'), bannerEl=$('banner');
 function log(s,c){const t=new Date().toISOString().substr(11,12);
-  logEl.innerHTML+=`<span class="k">${t}</span> ${c?`<span class="${c}">${s}</span>`:s}\n`;logEl.scrollTop=logEl.scrollHeight;}
+  logEl.innerHTML+=`<span class="k">${t}</span> ${c?`<span class="${c}">${s}</span>`:s}\n`;logEl.scrollTop=logEl.scrollHeight;
+  if(c==='bad'||c==='warnt'){showBanner(s,c);}}
+function showBanner(s,c){
+  bannerEl.style.display='block';
+  bannerEl.style.background = c==='bad' ? '#3a1414' : '#3a2a10';
+  bannerEl.style.color = c==='bad' ? '#ff9b9b' : '#ffcf8a';
+  bannerEl.textContent = s;
+}
+window.addEventListener('error', e=>{ log('PAGE ERROR: '+(e.message||e), 'bad'); });
+window.addEventListener('unhandledrejection', e=>{ log('UNHANDLED: '+(e.reason?.message||e.reason||e), 'bad'); });
 const h2=b=>[...b].map(x=>x.toString(16).padStart(2,'0')).join(' ');
 
 /* framing */
