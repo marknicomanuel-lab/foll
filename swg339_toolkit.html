@@ -107,6 +107,31 @@
       <img id="camShot" style="display:none;width:100%;border-radius:10px;margin-top:8px">
       <a id="camDownload" style="display:none" download="watch_photo.jpg">Download photo</a>
     </div>
+    <div class="card">
+      <h2>Secret / rarely-used commands</h2>
+      <div class="note">Found by reading the real app's code, not guessed. Each sends exactly one command —
+        try one, check the watch, then try the next.</div>
+      <button class="act" id="btnWristWake" disabled>Toggle "raise wrist to wake screen"</button>
+      <div class="note">Gesture control most people never find in the stock app's menus.</div>
+      <input id="iText" placeholder="Text to show on watch" maxlength="100" style="width:100%;margin-top:8px">
+      <button class="act go" id="btnSendText" disabled style="margin-top:6px">Send text to watch display</button>
+      <div class="note">Separate from notifications — pushes plain text straight to the screen.</div>
+      <input id="iCaption" placeholder="Caption / live-translation text" maxlength="100" style="width:100%;margin-top:8px">
+      <button class="act go" id="btnCaption" disabled style="margin-top:6px">Send live-caption text</button>
+      <div class="note">The app uses this for speech-to-text/translation subtitles on the watch face. It's a
+        3-step sequence, not independent slots — this button sends all 3 for you: an empty "start" packet,
+        then your text, then an empty "end" packet.</div>
+      <div style="margin-top:10px">
+        <input id="wLow" type="number" placeholder="Low °C" style="width:23%">
+        <input id="wHigh" type="number" placeholder="High °C" style="width:23%">
+        <input id="wCond" type="number" placeholder="Condition code" style="width:23%">
+        <input id="wNow" type="number" placeholder="Now °C" style="width:23%">
+      </div>
+      <button class="act go" id="btnWeather" disabled style="margin-top:6px">Push weather to watch face</button>
+      <button class="act warn" id="btnDND" disabled style="margin-top:10px">Enable Do-Not-Disturb 22:00–07:00</button>
+      <div class="note">Sends a fixed test schedule. Tap again later with a real schedule once confirmed
+        working (this toolkit doesn't yet have a time picker for it).</div>
+    </div>
   </section>
 
   <!-- WATCH FACE -->
@@ -323,7 +348,8 @@ async function connect(){
 function ui(){
   $('dot').classList.toggle('on',connected);
   $('hsub').textContent=connected?('Connected · '+(dev?.name||'watch')):'Not connected';
-  ['btnDisc','btnRefresh','btnNotify','btnTime','btnFind','btnMusic','btnCam','btnGatt','btnQuery','btnDial','btnScan']
+  ['btnDisc','btnRefresh','btnNotify','btnTime','btnFind','btnMusic','btnCam','btnGatt','btnQuery','btnDial','btnScan',
+   'btnWristWake','btnSendText','btnCaption','btnWeather','btnDND']
     .forEach(id=>$(id).disabled=!connected);
   $('btnSend').disabled=!(connected&&window._facebin);
   if(typeof faceStatus==='function') faceStatus();
@@ -514,7 +540,13 @@ const KNOWN_QUERIES=[
   [0x04,0x40,'battery level'],[0x0a,0xdd,'today: steps/calories/distance'],
   [0x01,0x12,'activity history sync'],[0x10,0x09,'device info (fw/screen)'],
   [0x02,0x62,'status query (y)'],[0x02,0x64,'status query (z)'],
-  [0xa7,0x1f,'status query (v)'],[0x16,0x05,'dial capacity'],[0x16,0x01,'dial list']
+  [0xa7,0x1f,'status query (v)'],[0x16,0x05,'dial capacity'],[0x16,0x01,'dial list'],
+  // Found by reading the real app's packet-builder class (oi/b.java) directly --
+  // these are plain no-payload getters (built with its A(cmd,key) helper, same
+  // family as the ones above), never probed before because every past scan only
+  // ever swept cmd 0x01..0x20. These live up in 0xA3..0xCA.
+  [0xa3,0x01,'unknown status (g)'],[0xa6,0x05,'unknown status (j)'],
+  [0xc1,0x02,'unknown status (w)'],[0xca,0x01,'unknown status (x)']
 ];
 // Only genuinely read-only query-style key bytes go in here. A real capture
 // proved this matters: an earlier version of this scan included 0x50 and 0x46
@@ -616,6 +648,30 @@ function onWatchShutterPress(){
   tx(build(0x02,0xf2,[0x01]),'shutter ack').catch(e=>log('ERR '+e,'bad'));
 }
 $('btnShoot').onclick=()=>{capturePhoto();tx(build(0x02,0xf2,[0x01]),'shutter ack').catch(e=>log('ERR '+e,'bad'));};
+function utf8(s){return [...new TextEncoder().encode(s)];}
+let wristWakeOn=false;
+$('btnWristWake').onclick=()=>{
+  wristWakeOn=!wristWakeOn;
+  $('btnWristWake').textContent = wristWakeOn ? 'Toggle "raise wrist to wake screen" (currently ON)' : 'Toggle "raise wrist to wake screen" (currently OFF)';
+  tx(build(0x04,0x4a,[0,0,wristWakeOn?1:0]),'raise-to-wake '+(wristWakeOn?'on':'off')).catch(e=>log('ERR '+e,'bad'));
+};
+$('btnSendText').onclick=()=>{
+  const t=$('iText').value;if(!t){log('type some text first','warnt');return;}
+  tx(build(0xaa,0x05,utf8(t)),'send text').catch(e=>log('ERR '+e,'bad'));
+};
+$('btnCaption').onclick=async()=>{
+  const t=$('iCaption').value;if(!t){log('type some caption text first','warnt');return;}
+  await tx(build(0xaa,0x06,[1]),'caption start').catch(e=>log('ERR '+e,'bad'));
+  await tx(build(0xaa,0x06,[2,...utf8(t)]),'caption text').catch(e=>log('ERR '+e,'bad'));
+  await tx(build(0xaa,0x06,[3]),'caption end').catch(e=>log('ERR '+e,'bad'));
+};
+$('btnWeather').onclick=()=>{
+  const low=+$('wLow').value||0, high=+$('wHigh').value||0, cond=+$('wCond').value||0, now=+$('wNow').value||0;
+  tx(build(0x03,0x30,[low&0xff,high&0xff,cond&0xff,now&0xff]),'push weather').catch(e=>log('ERR '+e,'bad'));
+};
+$('btnDND').onclick=()=>{
+  tx(build(0x06,0x64,[1,22,0,7,0]),'DND 22:00-07:00').catch(e=>log('ERR '+e,'bad'));
+};
 $('btnCam').onclick=async()=>{
   camOpen=!camOpen;
   $('btnCam').textContent = camOpen ? "Close watch's remote-shutter screen" : "Open watch's remote-shutter screen";
