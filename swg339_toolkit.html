@@ -97,11 +97,15 @@
       <button class="act" id="btnFind" disabled>Find watch (buzz)</button>
       <button class="act" id="btnMusic" disabled>Music: play/pause</button>
       <button class="act" id="btnCam" disabled>Open watch's remote-shutter screen</button>
-      <div class="note">This is the "remote camera" screen: it's meant to pair with the Denver/Smart Life
-        Plus app having its camera open on the phone at the same time — the watch shows a shutter
-        button, and tapping it on the watch snaps the photo in that app. Tapping this button alone
-        (with no camera app open) just toggles that screen on the watch; it does not take a photo by
-        itself. Tap again (or wait) to close it.</div>
+      <div class="note">Opening this turns on the watch's shutter screen AND starts your phone's camera
+        below. Press the shutter on the <b>watch</b> and this page snaps the photo automatically; or just
+        tap "Take photo now" yourself. (The earlier version only toggled the watch's screen and never
+        actually took a picture — that was the bug.)</div>
+      <video id="camPreview" playsinline autoplay muted style="display:none;width:100%;border-radius:10px;margin-top:8px;background:#000"></video>
+      <canvas id="camCanvas" style="display:none"></canvas>
+      <button class="act go" id="btnShoot" style="display:none;margin-top:8px">Take photo now</button>
+      <img id="camShot" style="display:none;width:100%;border-radius:10px;margin-top:8px">
+      <a id="camDownload" style="display:none" download="watch_photo.jpg">Download photo</a>
     </div>
   </section>
 
@@ -138,8 +142,11 @@
       <button class="act warn" id="btnDial" disabled>Dial/app channel</button>
       <button class="act warn" id="btnScan" disabled>Scan opcodes</button>
       <button class="act" id="btnExport">Export log</button>
+      <button class="act go" id="btnCopyReport">Copy full report to clipboard</button>
       <div class="note">“Dial/app channel” tests whether the install channel accepts pushes over BLE — the door to
-        custom faces and custom .so code. Opcode scan skips the factory-reset command.</div>
+        custom faces and custom .so code. Opcode scan skips the factory-reset command. "Copy full report"
+        puts everything (status, decoded values, last RX/TX, full log) on your clipboard in one tap — just
+        paste it straight into the chat with Claude, no scrolling/selecting needed.</div>
     </div>
   </section>
 </main>
@@ -219,7 +226,10 @@ function onRX(e){const v=new Uint8Array(e.target.value.buffer);
   // the log just as much as the outbound chunks did. Throttle it the same
   // way (every 25th), but still track every reply for lastRX lookups.
   if(!suppressRXLog || rxCount%25===0) log('RX '+h2(v),'ok');
-  if(v.length>=11){const cmd=v[8],key=v[10];lastRX[`${cmd.toString(16)}:${key.toString(16)}`]={b:[...v]};}}
+  if(v.length>=11){const cmd=v[8],key=v[10];lastRX[`${cmd.toString(16)}:${key.toString(16)}`]={b:[...v]};
+    // watch camera event: physical shutter button pressed on the watch (cmd 0x04/key 0x48)
+    if(cmd===0x04&&key===0x48)onWatchShutterPress();
+  }}
 async function tx(frame,tag){log('TX '+h2(frame)+(tag?`  (${tag})`:''));
   await wch.writeValueWithoutResponse(frame);await new Promise(r=>setTimeout(r,180));}
 
@@ -430,11 +440,41 @@ $('btnNotify').onclick=()=>notify().catch(e=>log('ERR '+e,'bad'));
 $('btnTime').onclick=()=>tx(setTimeFrame(),'set time').catch(e=>log('ERR '+e,'bad'));
 $('btnFind').onclick=()=>tx(build(0x05,0x50,[]),'find watch').catch(e=>log('ERR '+e,'bad'));
 $('btnMusic').onclick=()=>tx(build(0x0e,0xf2,[1]),'music').catch(e=>log('ERR '+e,'bad'));
-let camOpen=false;
-$('btnCam').onclick=()=>{
+let camOpen=false, camStream=null;
+async function startCamPreview(){
+  try{
+    camStream=await navigator.mediaDevices.getUserMedia({video:{facingMode:'environment'},audio:false});
+    const v=$('camPreview');v.srcObject=camStream;v.style.display='block';
+    $('btnShoot').style.display='block';
+    log('phone camera started — press the shutter on the watch, or tap "Take photo now"','ok');
+  }catch(e){log('ERR could not start phone camera: '+e,'bad');}
+}
+function stopCamPreview(){
+  if(camStream){camStream.getTracks().forEach(t=>t.stop());camStream=null;}
+  $('camPreview').style.display='none';$('btnShoot').style.display='none';
+}
+function capturePhoto(){
+  const v=$('camPreview');
+  if(!v.videoWidth){log('camera not ready yet','warnt');return;}
+  const c=$('camCanvas');c.width=v.videoWidth;c.height=v.videoHeight;
+  c.getContext('2d').drawImage(v,0,0);
+  const url=c.toDataURL('image/jpeg',0.9);
+  const img=$('camShot');img.src=url;img.style.display='block';
+  const dl=$('camDownload');dl.href=url;dl.style.display='block';dl.textContent='Download photo';
+  log('photo captured','ok');
+}
+function onWatchShutterPress(){
+  if(!camOpen)return;
+  log('watch shutter pressed','warnt');
+  capturePhoto();
+  tx(build(0x02,0xf2,[0x01]),'shutter ack').catch(e=>log('ERR '+e,'bad'));
+}
+$('btnShoot').onclick=()=>{capturePhoto();tx(build(0x02,0xf2,[0x01]),'shutter ack').catch(e=>log('ERR '+e,'bad'));};
+$('btnCam').onclick=async()=>{
   camOpen=!camOpen;
   $('btnCam').textContent = camOpen ? "Close watch's remote-shutter screen" : "Open watch's remote-shutter screen";
   tx(build(0x04,0x46,[camOpen?1:0]),'camera '+(camOpen?'open':'close')).catch(e=>log('ERR '+e,'bad'));
+  if(camOpen) await startCamPreview(); else stopCamPreview();
 };
 $('btnGatt').onclick=()=>mapGatt().catch(e=>log('ERR '+e,'bad'));
 $('btnQuery').onclick=()=>refreshAll().catch(e=>log('ERR '+e,'bad'));
@@ -442,6 +482,27 @@ $('btnDial').onclick=()=>dialProbe().catch(e=>log('ERR '+e,'bad'));
 $('btnScan').onclick=()=>scanOps().catch(e=>log('ERR '+e,'bad'));
 $('btnExport').onclick=()=>{const b=new Blob([JSON.stringify(results,null,2)+'\n\n'+logEl.innerText],{type:'text/plain'});
   const a=document.createElement('a');a.href=URL.createObjectURL(b);a.download='swg339_log.txt';a.click();};
+$('btnCopyReport').onclick=async()=>{
+  const lastRXdump=Object.entries(lastRX).map(([k,v])=>`${k}: ${h2(v.b)}`).join('\n');
+  const txt=[
+    `SWG-339 report — ${new Date().toISOString()}`,
+    `Connected: ${connected} (${dev?.name||'no device'})`,
+    `--- decoded status ---`,
+    Object.entries(results).map(([k,v])=>`${k}: ${JSON.stringify(v)}`).join('\n'),
+    `--- last RX per cmd:key ---`,
+    lastRXdump,
+    `--- full log (${logLines} lines) ---`,
+    logEl.innerText
+  ].join('\n\n');
+  try{
+    await navigator.clipboard.writeText(txt);
+    log('report copied to clipboard — paste it to Claude','ok');
+  }catch(e){
+    log('clipboard blocked, falling back to download: '+e,'warnt');
+    const b=new Blob([txt],{type:'text/plain'});
+    const a=document.createElement('a');a.href=URL.createObjectURL(b);a.download='swg339_report.txt';a.click();
+  }
+};
 if(!navigator.bluetooth)log('Web Bluetooth not available — use Chrome on Android over https.','bad');
 ui();
 </script>
