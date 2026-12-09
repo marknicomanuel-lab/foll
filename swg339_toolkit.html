@@ -113,7 +113,8 @@
         <div style="flex:1"><label>Slot</label><input id="fSlot" type="number" value="1"></div>
       </div>
       <div style="text-align:center;margin:12px 0"><canvas id="fCanvas" width="360" height="360"></canvas></div>
-      <button class="act" id="btnPack" disabled>Build face file</button>
+      <div id="fStatus" class="note" style="margin-top:0">Pick a photo to start.</div>
+      <button class="act" id="btnPack" disabled>Rebuild face file</button>
       <button class="act" id="btnDownload" disabled>Download .bin</button>
       <button class="act warn" id="btnSend" disabled>Send to watch (experimental)</button>
       <progress id="fProg" value="0" max="100" style="display:none"></progress>
@@ -220,6 +221,7 @@ function ui(){
   ['btnDisc','btnRefresh','btnNotify','btnTime','btnFind','btnMusic','btnCam','btnGatt','btnQuery','btnDial','btnScan']
     .forEach(id=>$(id).disabled=!connected);
   $('btnSend').disabled=!(connected&&window._facebin);
+  if(typeof faceStatus==='function') faceStatus();
 }
 
 /* ===== decode helpers ===== */
@@ -266,9 +268,26 @@ async function notify(){await tx(cmdNotify(+$('nIcon').value,$('nText').value||'
 
 /* ===== watch-face packer (JKDZ, RGB565 BE) ===== */
 const cv=$('fCanvas'),ctx=cv.getContext('2d');let srcImg=null;
+function faceStatus(){
+  const el=$('fStatus');
+  if(!srcImg){el.textContent='Pick a photo to start.';return;}
+  if(!window._facebin){el.textContent='Photo loaded but not built yet — tap "Rebuild face file".';return;}
+  if(!connected){el.textContent='Face file ready ('+window._facebin.length+' bytes). Connect the watch (Status tab) to send it.';return;}
+  el.textContent='Ready — '+window._facebin.length+' bytes built. Tap "Send to watch" below, or Download to save it.';
+}
+function buildFace(){
+  if(!srcImg)return;
+  window._facebin=packJKDZ(+$('fSlot').value||1);
+  log('built face: '+window._facebin.length+' bytes (JKDZ 360x360)','ok');
+  $('btnDownload').disabled=false;$('btnSend').disabled=!connected;
+  faceStatus();
+}
 $('fFile').onchange=e=>{const f=e.target.files[0];if(!f)return;const img=new Image();
-  img.onload=()=>{srcImg=img;drawFit();$('btnPack').disabled=false;};img.src=URL.createObjectURL(f);};
-$('fFit').onchange=()=>{if(srcImg)drawFit();};
+  img.onload=()=>{srcImg=img;drawFit();$('btnPack').disabled=false;buildFace();};
+  img.onerror=()=>log('could not load that image file — try a jpg/png','bad');
+  img.src=URL.createObjectURL(f);};
+$('fFit').onchange=()=>{if(srcImg){drawFit();buildFace();}};
+$('fSlot').onchange=()=>{if(srcImg)buildFace();};
 function drawFit(){const W=360,H=360,mode=$('fFit').value;ctx.fillStyle='#000';ctx.fillRect(0,0,W,H);
   const r=srcImg.width/srcImg.height;let nw,nh;
   if(mode==='cover'){if(r>1){nh=H;nw=H*r;}else{nw=W;nh=W/r;}}else{if(r>1){nw=W;nh=W/r;}else{nh=H;nw=H*r;}}
@@ -293,9 +312,7 @@ function packJKDZ(slotId){
   const out=new Uint8Array(total);out.set(hdr,0);out.set(body,64);return out;}
 let _crcT;function crc32(u8){if(!_crcT){_crcT=[];for(let n=0;n<256;n++){let c=n;for(let k=0;k<8;k++)c=c&1?0xEDB88320^(c>>>1):c>>>1;_crcT[n]=c>>>0;}}
   let c=0xFFFFFFFF;for(let i=0;i<u8.length;i++)c=_crcT[(c^u8[i])&0xFF]^(c>>>8);return (c^0xFFFFFFFF)>>>0;}
-$('btnPack').onclick=()=>{window._facebin=packJKDZ(+$('fSlot').value||1);
-  log('built face: '+window._facebin.length+' bytes (JKDZ 360x360)','ok');
-  $('btnDownload').disabled=false;$('btnSend').disabled=!connected;};
+$('btnPack').onclick=()=>buildFace();
 $('btnDownload').onclick=()=>{const b=new Blob([window._facebin],{type:'application/octet-stream'});
   const a=document.createElement('a');a.href=URL.createObjectURL(b);a.download='dial.bin';a.click();};
 
