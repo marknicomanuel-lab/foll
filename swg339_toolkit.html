@@ -370,7 +370,7 @@ function chunkFrame(sum,idx,data){
   return build(0x14,0x03,[...hdr,...data]);}
 async function sendFace(){
   const bin=window._facebin;if(!bin){log('build a face first','bad');return;}
-  const slot=+$('fSlot').value||1,CH=128;                 // conservative chunk size
+  const slot=+$('fSlot').value||1,CH=180;   // was 128; every BLE stack we've seen handles this fine
   const sum=Math.ceil(bin.length/CH);
   $('fProg').style.display='block';$('fProg').value=0;
   log(`sending face: ${bin.length} bytes, ${sum} chunks of ${CH}`,'warnt');
@@ -379,12 +379,20 @@ async function sendFace(){
   const L=bin.length;
   await tx(build(0x16,0x03,[0x01,0x03,slot,L&0xFF,(L>>8)&0xFF,(L>>16)&0xFF,(L>>24)&0xFF]),'dial START');
   await new Promise(r=>setTimeout(r,400));
+  // Bulk chunks don't wait for a reply per-chunk, so they don't need tx()'s
+  // 180ms "let a notify arrive" delay (that delay exists for single
+  // interactive commands). At ~2000 chunks, that delay alone was adding
+  // ~6 minutes of pure waiting. Send chunks back-to-back instead, and only
+  // log every 25th one so the log panel doesn't slow the page down too.
+  const t0=performance.now();
   for(let i=0;i<sum;i++){
     const part=[...bin.slice(i*CH,Math.min((i+1)*CH,bin.length))];
-    await tx(chunkFrame(sum,i,part),`chunk ${i+1}/${sum}`);
+    await wch.writeValueWithoutResponse(chunkFrame(sum,i,part));
     $('fProg').value=Math.round((i+1)/sum*100);
+    if(i%25===0||i===sum-1) log(`chunk ${i+1}/${sum} (${$('fProg').value}%)`);
   }
-  log('transfer finished (check watch). If it did not apply, send me the RX lines.','warnt');
+  const secs=((performance.now()-t0)/1000).toFixed(1);
+  log(`transfer finished in ${secs}s (check watch). If it did not apply, send me the RX lines.`,'warnt');
 }
 $('btnSend').onclick=()=>sendFace().catch(e=>log('ERR '+e,'bad'));
 
