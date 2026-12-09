@@ -137,13 +137,17 @@
   <section id="diag">
     <div class="card">
       <h2>Probe &amp; unlock tests (non-destructive)</h2>
-      <button class="act" id="btnGatt" disabled>Map services</button>
+      <button class="act" id="btnGatt" disabled>Full GATT map (chip info, every value)</button>
       <button class="act" id="btnQuery" disabled>Query data</button>
       <button class="act warn" id="btnDial" disabled>Dial/app channel</button>
       <button class="act warn" id="btnScan" disabled>Full feature scan (~2-3 min)</button>
       <button class="act" id="btnExport">Export log</button>
       <button class="act go" id="btnCopyReport">Copy full report to clipboard</button>
-      <div class="note">“Dial/app channel” tests whether the install channel accepts pushes over BLE — the door to
+      <div class="note">"Full GATT map" reads every service/characteristic/descriptor the watch exposes — including
+        standard Bluetooth info (chip manufacturer, model/serial/firmware/hardware revision, battery
+        service) separate from the custom watch protocol, and the raw value of anything readable. This
+        is the deepest look available without opening the case. “Dial/app channel” tests whether the
+        install channel accepts pushes over BLE — the door to
         custom faces and custom .so code. "Full feature scan" queries every confirmed read-only command
         from our research (battery, today's stats, device info, dial list, etc. — full reply dumped),
         then sweeps a wide cmd × key space to find any endpoints we haven't mapped yet. Always skips the
@@ -170,6 +174,41 @@
 const SVC='4cdabaa0-2cea-c0c1-b38d-a0481ae60a97',
       WRITE='4cdabaa1-2cea-c0c1-b38d-a0481ae60a97',
       NOTIFY='4cdabaa2-2cea-c0c1-b38d-a0481ae60a97';
+// Standard Bluetooth SIG services/characteristics -- separate from the watch's
+// own custom KCT protocol above. Most BLE devices expose some of these too
+// (chip/manufacturer info, battery, device name) and they're plain-readable,
+// no app protocol needed. Listed here so "Map services" can request + decode them.
+const STD_SVCS=['generic_access','generic_attribute','device_information','battery_service',
+  '0000180d-0000-1000-8000-00805f9b34fb' /* heart rate, in case it's exposed standard */];
+const STD_CHAR_NAMES={
+  '00002a00-0000-1000-8000-00805f9b34fb':'Device Name',
+  '00002a01-0000-1000-8000-00805f9b34fb':'Appearance',
+  '00002a23-0000-1000-8000-00805f9b34fb':'System ID',
+  '00002a24-0000-1000-8000-00805f9b34fb':'Model Number',
+  '00002a25-0000-1000-8000-00805f9b34fb':'Serial Number',
+  '00002a26-0000-1000-8000-00805f9b34fb':'Firmware Revision',
+  '00002a27-0000-1000-8000-00805f9b34fb':'Hardware Revision',
+  '00002a28-0000-1000-8000-00805f9b34fb':'Software Revision',
+  '00002a29-0000-1000-8000-00805f9b34fb':'Manufacturer Name',
+  '00002a2a-0000-1000-8000-00805f9b34fb':'IEEE Regulatory Cert',
+  '00002a50-0000-1000-8000-00805f9b34fb':'PnP ID',
+  '00002a19-0000-1000-8000-00805f9b34fb':'Battery Level'
+};
+function decodeStdChar(uuid,bytes){
+  const name=STD_CHAR_NAMES[uuid];if(!name)return null;
+  if(['Model Number','Serial Number','Firmware Revision','Hardware Revision',
+      'Software Revision','Manufacturer Name','Device Name'].includes(name)){
+    try{return name+': "'+new TextDecoder().decode(new Uint8Array(bytes))+'"';}catch{}
+  }
+  if(name==='Battery Level')return name+': '+bytes[0]+'%';
+  if(name==='PnP ID'&&bytes.length>=7){
+    const b=new Uint8Array(bytes);
+    return `PnP ID: vendorIdSource=${b[0]} vendorId=0x${((b[2]<<8)|b[1]).toString(16)} `
+      +`productId=0x${((b[4]<<8)|b[3]).toString(16)} productVer=0x${((b[6]<<8)|b[5]).toString(16)}`;
+  }
+  if(name==='System ID'&&bytes.length>=8)return name+': '+h2(bytes)+' (manufacturer-assigned + OUI)';
+  return name+': '+h2(bytes);
+}
 let dev,wch,nch,seq=0,connected=false;
 const lastRX={}; const results={};
 const $=id=>document.getElementById(id);
@@ -250,11 +289,11 @@ async function connect(){
   try{
     dev=await navigator.bluetooth.requestDevice({
       filters:[{namePrefix:'SWG-339'}],
-      optionalServices:[SVC]
+      optionalServices:[SVC,...STD_SVCS]
     });
   }catch(e){
     log('name filter found nothing ('+e.message+') — falling back to showing all devices','warnt');
-    dev=await navigator.bluetooth.requestDevice({acceptAllDevices:true, optionalServices:[SVC]});
+    dev=await navigator.bluetooth.requestDevice({acceptAllDevices:true, optionalServices:[SVC,...STD_SVCS]});
   }
   log('picked: '+(dev.name||'(unnamed device)'));
   dev.addEventListener('gattserverdisconnected',()=>{connected=false;ui();log('disconnected','warnt');});
@@ -422,9 +461,39 @@ async function sendFace(){
 $('btnSend').onclick=()=>sendFace().catch(e=>log('ERR '+e,'bad'));
 
 /* ===== diagnostics ===== */
-async function mapGatt(){const svcs=await dev.gatt.getPrimaryServices();
-  for(const s of svcs){log('SVC '+s.uuid);try{for(const c of await s.getCharacteristics()){
-    const p=c.properties;log('  '+c.uuid+' ['+['read','write','writeWithoutResponse','notify'].filter(k=>p[k]).join(',')+']');}}catch{}}}
+async function mapGatt(){
+  log('mapping every GATT service/characteristic/descriptor this watch exposes…','warnt');
+  const svcs=await dev.gatt.getPrimaryServices();
+  for(const s of svcs){
+    log('SVC '+s.uuid+(s.uuid===SVC?' (custom KCT watch service)':''));
+    try{
+      for(const c of await s.getCharacteristics()){
+        const p=c.properties;
+        const flags=['read','write','writeWithoutResponse','notify','indicate','broadcast',
+          'authenticatedSignedWrites','reliableWrite','writableAuxiliaries'].filter(k=>p[k]);
+        log('  CHR '+c.uuid+' ['+flags.join(',')+']');
+        if(p.read){
+          try{
+            const v=await c.readValue();
+            const bytes=[...new Uint8Array(v.buffer)];
+            const decoded=decodeStdChar(c.uuid,bytes);
+            log('    value: '+h2(bytes)+(decoded?'  →  '+decoded:''),'ok');
+          }catch(e){log('    (read failed: '+e.message+')','warnt');}
+        }
+        try{
+          for(const d of await c.getDescriptors()){
+            log('    DESC '+d.uuid);
+            try{
+              const v=await d.readValue();
+              log('      value: '+h2([...new Uint8Array(v.buffer)]));
+            }catch(e){log('      (read failed: '+e.message+')');}
+          }
+        }catch{}
+      }
+    }catch(e){log('  (could not list characteristics: '+e.message+')','warnt');}
+  }
+  log('GATT map done — copy the full report and send it to Claude.','warnt');
+}
 async function dialProbe(){seq=0;
   await tx(build(0x16,0x05,[]),'dial capacity');await tx(build(0x16,0x01,[0,0]),'dial list');
   await tx(build(0x14,0x01,[0,0,0,0,1]),'dial op');log('see replies above','warnt');}
