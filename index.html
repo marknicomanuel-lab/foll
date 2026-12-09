@@ -1,0 +1,292 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>SWG-339 Toolkit</title>
+<style>
+  :root{color-scheme:dark}
+  *{box-sizing:border-box}
+  body{font-family:system-ui,-apple-system,sans-serif;margin:0;background:#0a0e13;color:#dbe6f2}
+  header{padding:12px 16px;background:linear-gradient(180deg,#132033,#0e1824);border-bottom:1px solid #22344a;
+         position:sticky;top:0;z-index:5}
+  h1{font-size:16px;margin:0;display:flex;align-items:center;gap:8px}
+  .dot{width:10px;height:10px;border-radius:50%;background:#6b7a8d}.dot.on{background:#43d08a;box-shadow:0 0 8px #43d08a}
+  .sub{font-size:11px;color:#7d92a8;margin-top:2px}
+  nav{display:flex;gap:4px;padding:8px 10px;overflow:auto;background:#0e1824;border-bottom:1px solid #1b2a3c;position:sticky;top:50px;z-index:4}
+  nav button{white-space:nowrap;font-size:13px;padding:8px 12px;border:0;border-radius:8px;background:#162638;color:#9fb3c8}
+  nav button.active{background:#1f6feb;color:#fff}
+  main{padding:14px 16px 100px}
+  section{display:none}section.active{display:block}
+  .card{background:#111c29;border:1px solid #1e3148;border-radius:12px;padding:13px;margin:0 0 12px}
+  .card h2{font-size:13px;margin:0 0 10px;color:#9fe3c2;letter-spacing:.3px;text-transform:uppercase}
+  button.act{font-size:14px;padding:10px 13px;margin:4px 6px 0 0;border:0;border-radius:9px;background:#1b2e44;color:#dbe6f2}
+  button.go{background:#1e6f4c}button.warn{background:#7a521a}button.danger{background:#7a2020}
+  button.act:active{transform:translateY(1px)}button:disabled{opacity:.4}
+  label{font-size:12px;color:#9fb3c8;display:block;margin:9px 0 3px}
+  input,select,textarea{width:100%;background:#0b131d;border:1px solid #243a52;color:#dbe6f2;border-radius:8px;padding:9px;font-size:14px}
+  textarea{min-height:52px;resize:vertical}
+  .grid{display:grid;grid-template-columns:1fr 1fr;gap:8px}
+  .stat{display:flex;justify-content:space-between;padding:7px 0;border-bottom:1px solid #16263a;font-size:13px}
+  .stat b{color:#fff}.k{color:#7d92a8}
+  .pill{display:inline-block;font-size:11px;padding:2px 8px;border-radius:20px;background:#16263a;color:#9fb3c8;margin-left:6px}
+  #log{font-family:ui-monospace,monospace;font-size:11px;white-space:pre-wrap;word-break:break-all;background:#070b10;
+       border:1px solid #1b2a3c;border-radius:9px;padding:9px;max-height:40vh;overflow:auto;margin-top:8px}
+  .ok{color:#5fd39b}.bad{color:#ff8f8f}.warnt{color:#ffc46b}
+  canvas{border-radius:50%;border:1px solid #243a52;background:#000;max-width:220px;width:100%}
+  .row{display:flex;gap:8px;flex-wrap:wrap;align-items:flex-end}
+  progress{width:100%;height:10px}
+  .note{font-size:11px;color:#7d92a8;margin-top:6px;line-height:1.5}
+</style>
+</head>
+<body>
+<header>
+  <h1><span class="dot" id="dot"></span> SWG-339 Toolkit <span class="pill">SiFli SF32LB52x</span></h1>
+  <div class="sub" id="hsub">Not connected · Chrome on Android · your own device</div>
+</header>
+<nav>
+  <button data-t="home" class="active">Status</button>
+  <button data-t="control">Control</button>
+  <button data-t="face">Watch face</button>
+  <button data-t="diag">Diagnostics</button>
+</nav>
+<main>
+  <!-- STATUS -->
+  <section id="home" class="active">
+    <div class="card">
+      <h2>Connection</h2>
+      <button class="act go" id="btnConnect">Connect watch</button>
+      <button class="act" id="btnDisc" disabled>Disconnect</button>
+      <div class="note">Pairs over Bluetooth to the KCT service. Everything here is non-destructive unless clearly marked.</div>
+    </div>
+    <div class="card">
+      <h2>Live device info</h2>
+      <div class="stat"><span class="k">Name</span><b id="iName">—</b></div>
+      <div class="stat"><span class="k">Battery</span><b id="iBatt">—</b></div>
+      <div class="stat"><span class="k">Firmware</span><b id="iFw">—</b></div>
+      <div class="stat"><span class="k">Today steps</span><b id="iSteps">—</b></div>
+      <div class="stat"><span class="k">Dial slots</span><b id="iDial">—</b></div>
+      <button class="act" id="btnRefresh" disabled style="margin-top:10px">Refresh all</button>
+      <div class="note">Battery/steps byte positions are best-effort from the app; the raw reply is logged so we can lock them down from your capture.</div>
+    </div>
+  </section>
+
+  <!-- CONTROL -->
+  <section id="control">
+    <div class="card">
+      <h2>Send notification to watch</h2>
+      <label>Text</label><textarea id="nText" placeholder="Hello from my own code">Hello 👋</textarea>
+      <label>App icon</label>
+      <select id="nIcon">
+        <option value="0">Call</option><option value="1">SMS</option><option value="7" selected>WhatsApp</option>
+        <option value="4">Facebook</option><option value="5">Messenger</option><option value="8">Instagram</option>
+        <option value="6">Twitter/X</option><option value="22">Telegram</option><option value="3">WeChat</option>
+        <option value="18">Line</option><option value="17">Viber</option><option value="20">Snapchat</option>
+      </select>
+      <button class="act go" id="btnNotify" disabled style="margin-top:10px">Send notification</button>
+    </div>
+    <div class="card">
+      <h2>Quick actions</h2>
+      <button class="act" id="btnTime" disabled>Set time = now</button>
+      <button class="act" id="btnFind" disabled>Find watch (buzz)</button>
+      <button class="act" id="btnMusic" disabled>Music: play/pause</button>
+      <button class="act" id="btnCam" disabled>Camera mode</button>
+    </div>
+  </section>
+
+  <!-- WATCH FACE -->
+  <section id="face">
+    <div class="card">
+      <h2>Make a custom face</h2>
+      <div class="row">
+        <div style="flex:1"><label>Pick a photo</label><input type="file" id="fFile" accept="image/*"></div>
+      </div>
+      <div class="row" style="margin-top:8px">
+        <div style="flex:1"><label>Fit</label>
+          <select id="fFit"><option value="cover">Cover (fill)</option><option value="contain">Contain (letterbox)</option></select></div>
+        <div style="flex:1"><label>Slot</label><input id="fSlot" type="number" value="1"></div>
+      </div>
+      <div style="text-align:center;margin:12px 0"><canvas id="fCanvas" width="360" height="360"></canvas></div>
+      <button class="act" id="btnPack" disabled>Build face file</button>
+      <button class="act" id="btnDownload" disabled>Download .bin</button>
+      <button class="act warn" id="btnSend" disabled>Send to watch (experimental)</button>
+      <progress id="fProg" value="0" max="100" style="display:none"></progress>
+      <div class="note">The packer is confirmed byte-exact (format "JKDZ", RGB565). The direct <b>Send</b> is rebuilt
+        from the app's transfer code and may need a tweak on the first try — the log shows the watch's replies.
+        <b>Download</b> always works and keeps a copy for the PC/charger route.</div>
+    </div>
+  </section>
+
+  <!-- DIAGNOSTICS -->
+  <section id="diag">
+    <div class="card">
+      <h2>Probe &amp; unlock tests (non-destructive)</h2>
+      <button class="act" id="btnGatt" disabled>Map services</button>
+      <button class="act" id="btnQuery" disabled>Query data</button>
+      <button class="act warn" id="btnDial" disabled>Dial/app channel</button>
+      <button class="act warn" id="btnScan" disabled>Scan opcodes</button>
+      <button class="act" id="btnExport">Export log</button>
+      <div class="note">“Dial/app channel” tests whether the install channel accepts pushes over BLE — the door to
+        custom faces and custom .so code. Opcode scan skips the factory-reset command.</div>
+    </div>
+    <div id="log"></div>
+  </section>
+</main>
+
+<script>
+/* ===== Confirmed Fundo/KCT protocol ===== */
+const SVC='4cdabaa0-2cea-c0c1-b38d-a0481ae60a97',
+      WRITE='4cdabaa1-2cea-c0c1-b38d-a0481ae60a97',
+      NOTIFY='4cdabaa2-2cea-c0c1-b38d-a0481ae60a97';
+let dev,wch,nch,seq=0,connected=false;
+const lastRX={}; const results={};
+const $=id=>document.getElementById(id);
+const logEl=$('log');
+function log(s,c){const t=new Date().toISOString().substr(11,12);
+  logEl.innerHTML+=`<span class="k">${t}</span> ${c?`<span class="${c}">${s}</span>`:s}\n`;logEl.scrollTop=logEl.scrollHeight;}
+const h2=b=>[...b].map(x=>x.toString(16).padStart(2,'0')).join(' ');
+
+/* framing */
+function crc8(b){let c=0xFF;for(const x of b){c^=x&0xFF;for(let k=0;k<8;k++)c=(c&1)?((c>>1)^0xB8):(c>>1);}return c&0xFF;}
+function build(cmd,key,data=[]){const inner=[cmd,0,key,(data.length>>8)&0xFF,data.length&0xFF,...data];
+  const c=crc8(inner),s=seq&0xFFFF;seq=(seq+1)&0xFFFF;
+  return new Uint8Array([0xBA,0x20,(inner.length>>8)&0xFF,inner.length&0xFF,0,c,(s>>8)&0xFF,s&0xFF,...inner]);}
+const utf16le=s=>{const o=[];for(const ch of s){const c=ch.codePointAt(0);o.push(c&0xFF,(c>>8)&0xFF);}return o;};
+
+function onRX(e){const v=new Uint8Array(e.target.value.buffer);log('RX '+h2(v),'ok');
+  if(v.length>=11){const cmd=v[8],key=v[10];lastRX[`${cmd.toString(16)}:${key.toString(16)}`]={b:[...v]};}}
+async function tx(frame,tag){log('TX '+h2(frame)+(tag?`  (${tag})`:''));
+  await wch.writeValueWithoutResponse(frame);await new Promise(r=>setTimeout(r,180));}
+
+/* ===== connection ===== */
+async function connect(){
+  dev=await navigator.bluetooth.requestDevice({filters:[{services:[SVC]}],optionalServices:[SVC]});
+  dev.addEventListener('gattserverdisconnected',()=>{connected=false;ui();log('disconnected','warnt');});
+  const s=await dev.gatt.connect(),svc=await s.getPrimaryService(SVC);
+  wch=await svc.getCharacteristic(WRITE);nch=await svc.getCharacteristic(NOTIFY);
+  await nch.startNotifications();nch.addEventListener('characteristicvaluechanged',onRX);
+  connected=true;$('iName').textContent=dev.name||'(unnamed)';results.name=dev.name;ui();
+  log('connected','ok');refreshAll();}
+function ui(){
+  $('dot').classList.toggle('on',connected);
+  $('hsub').textContent=connected?('Connected · '+(dev?.name||'watch')):'Not connected';
+  ['btnDisc','btnRefresh','btnNotify','btnTime','btnFind','btnMusic','btnCam','btnGatt','btnQuery','btnDial','btnScan']
+    .forEach(id=>$(id).disabled=!connected);
+  $('btnSend').disabled=!(connected&&window._facebin);
+}
+
+/* ===== decode helpers ===== */
+function asciiRun(bytes){let best='',cur='';for(const b of bytes){if(b>=32&&b<127){cur+=String.fromCharCode(b);if(cur.length>best.length)best=cur;}else cur='';}return best.length>=3?best:'';}
+async function refreshAll(){
+  if(!connected)return;
+  for(const [c,k,n] of [[0x04,0x40,'battery'],[0x0a,0xdd,'today'],[0x01,0x12,'firmware'],[0x10,0x09,'devinfo'],[0x16,0x05,'dialcap']])
+    await tx(build(c,k,[]),n);
+  await new Promise(r=>setTimeout(r,400));
+  const bat=lastRX['4:40'];   if(bat){const d=bat.b.slice(13);const pct=d.find(x=>x>0&&x<=100);$('iBatt').textContent=(pct??d[0]??'?')+' %';}
+  const tod=lastRX['a:dd'];   if(tod){const d=tod.b.slice(13);const st=(d[0]|(d[1]<<8)|(d[2]<<16)|(d[3]<<24))>>>0;$('iSteps').textContent=st.toLocaleString();}
+  const fw=lastRX['1:12']||lastRX['10:9']; if(fw){const s=asciiRun(fw.b);$('iFw').textContent=s||('bytes '+h2(fw.b.slice(0,8)));}
+  const dc=lastRX['16:5'];    if(dc){$('iDial').textContent='reply '+h2(dc.b.slice(13,17))+'…';}
+}
+
+/* ===== control commands ===== */
+const cmdNotify=(icon,text)=>build(0x06,0x60,[icon&0xFF,...utf16le(text)]);
+function setTimeFrame(){const d=new Date();const y=d.getFullYear();
+  const p=[y&0xFF,(y>>8)&0xFF,d.getMonth()+1,d.getDate(),d.getHours(),d.getMinutes(),d.getSeconds(),(d.getDay()||7)];
+  return build(0x02,0x20,p);}
+async function notify(){await tx(cmdNotify(+$('nIcon').value,$('nText').value||' '),'notify');}
+
+/* ===== watch-face packer (JKDZ, RGB565 BE) ===== */
+const cv=$('fCanvas'),ctx=cv.getContext('2d');let srcImg=null;
+$('fFile').onchange=e=>{const f=e.target.files[0];if(!f)return;const img=new Image();
+  img.onload=()=>{srcImg=img;drawFit();$('btnPack').disabled=false;};img.src=URL.createObjectURL(f);};
+$('fFit').onchange=()=>{if(srcImg)drawFit();};
+function drawFit(){const W=360,H=360,mode=$('fFit').value;ctx.fillStyle='#000';ctx.fillRect(0,0,W,H);
+  const r=srcImg.width/srcImg.height;let nw,nh;
+  if(mode==='cover'){if(r>1){nh=H;nw=H*r;}else{nw=W;nh=W/r;}}else{if(r>1){nw=W;nh=W/r;}else{nh=H;nw=H*r;}}
+  ctx.drawImage(srcImg,(W-nw)/2,(H-nh)/2,nw,nh);}
+function packJKDZ(slotId){
+  const W=360,H=360,img=ctx.getImageData(0,0,W,H).data;
+  const body=new Uint8Array(W*H*2);let j=0;
+  for(let i=0;i<img.length;i+=4){const r=img[i],g=img[i+1],b=img[i+2];
+    const v=((b>>3)&0x1F)|(((r>>3)&0x1F)<<11)|(((g>>2)&0x3F)<<5);
+    body[j++]=(v>>8)&0xFF;body[j++]=v&0xFF;}            // big-endian
+  const total=64+body.length,hdr=new Uint8Array(64).fill(0xFF);
+  const dv=new DataView(hdr.buffer);
+  // CRC32 of body
+  dv.setUint32(0,crc32(body),true);
+  hdr[4]=0x4A;hdr[5]=0x4B;hdr[6]=0x44;hdr[7]=0x5A;      // "JKDZ"
+  dv.setUint32(8,total,true);hdr[12]=64;hdr[13]=0;hdr[14]=1;hdr[15]=0;
+  dv.setUint16(16,W,true);dv.setUint16(18,H,true);
+  dv.setUint32(20,slotId>>>0,true);
+  dv.setUint16(24,W,true);dv.setUint16(26,H,true);
+  dv.setUint32(28,64,true);dv.setUint32(32,W*H*2,true);dv.setUint32(36,64+W*H*2,true);
+  dv.setUint32(40,0,true);dv.setUint16(44,0,true);hdr[48]=1;hdr[49]=0;
+  const out=new Uint8Array(total);out.set(hdr,0);out.set(body,64);return out;}
+let _crcT;function crc32(u8){if(!_crcT){_crcT=[];for(let n=0;n<256;n++){let c=n;for(let k=0;k<8;k++)c=c&1?0xEDB88320^(c>>>1):c>>>1;_crcT[n]=c>>>0;}}
+  let c=0xFFFFFFFF;for(let i=0;i<u8.length;i++)c=_crcT[(c^u8[i])&0xFF]^(c>>>8);return (c^0xFFFFFFFF)>>>0;}
+$('btnPack').onclick=()=>{window._facebin=packJKDZ(+$('fSlot').value||1);
+  log('built face: '+window._facebin.length+' bytes (JKDZ 360x360)','ok');
+  $('btnDownload').disabled=false;$('btnSend').disabled=!connected;};
+$('btnDownload').onclick=()=>{const b=new Blob([window._facebin],{type:'application/octet-stream'});
+  const a=document.createElement('a');a.href=URL.createObjectURL(b);a.download='dial.bin';a.click();};
+
+/* ===== experimental face sender (rebuilt from app transfer code) ===== */
+// chunk packet: inner cmd 0x14 key 0x03, payload [sumBE16, idxBE16, len(0,len), crc(0,crc8), data]
+function chunkFrame(sum,idx,data){
+  const hdr=[(sum>>8)&0xFF,sum&0xFF,(idx>>8)&0xFF,idx&0xFF,0,data.length&0xFF,0,crc8(data)];
+  return build(0x14,0x03,[...hdr,...data]);}
+async function sendFace(){
+  const bin=window._facebin;if(!bin){log('build a face first','bad');return;}
+  const slot=+$('fSlot').value||1,CH=128;                 // conservative chunk size
+  const sum=Math.ceil(bin.length/CH);
+  $('fProg').style.display='block';$('fProg').value=0;
+  log(`sending face: ${bin.length} bytes, ${sum} chunks of ${CH}`,'warnt');
+  seq=0;
+  // start (CustomDialActivity style): 0x16/0x03 [01,03,slot,lenLE32]
+  const L=bin.length;
+  await tx(build(0x16,0x03,[0x01,0x03,slot,L&0xFF,(L>>8)&0xFF,(L>>16)&0xFF,(L>>24)&0xFF]),'dial START');
+  await new Promise(r=>setTimeout(r,400));
+  for(let i=0;i<sum;i++){
+    const part=[...bin.slice(i*CH,Math.min((i+1)*CH,bin.length))];
+    await tx(chunkFrame(sum,i,part),`chunk ${i+1}/${sum}`);
+    $('fProg').value=Math.round((i+1)/sum*100);
+  }
+  log('transfer finished (check watch). If it did not apply, send me the RX lines.','warnt');
+}
+$('btnSend').onclick=()=>sendFace().catch(e=>log('ERR '+e,'bad'));
+
+/* ===== diagnostics ===== */
+async function mapGatt(){const svcs=await dev.gatt.getPrimaryServices();
+  for(const s of svcs){log('SVC '+s.uuid);try{for(const c of await s.getCharacteristics()){
+    const p=c.properties;log('  '+c.uuid+' ['+['read','write','writeWithoutResponse','notify'].filter(k=>p[k]).join(',')+']');}}catch{}}}
+async function dialProbe(){seq=0;
+  await tx(build(0x16,0x05,[]),'dial capacity');await tx(build(0x16,0x01,[0,0]),'dial list');
+  await tx(build(0x14,0x01,[0,0,0,0,1]),'dial op');log('see replies above','warnt');}
+async function scanOps(){log('opcode scan 0x01..0x14 (query keys, skip 0x0c)','warnt');
+  for(let c=1;c<=0x14;c++){if(c===0x0c)continue;for(const k of [0x40,0xdd]){seq=0;
+    const tag=`${c.toString(16)}:${k.toString(16)}`;await tx(build(c,k,[]),'scan '+tag);
+    if(lastRX[tag])log('  >>> responder '+tag,'ok');}}}
+
+/* ===== wire up ===== */
+document.querySelectorAll('nav button').forEach(b=>b.onclick=()=>{
+  document.querySelectorAll('nav button').forEach(x=>x.classList.remove('active'));b.classList.add('active');
+  document.querySelectorAll('section').forEach(s=>s.classList.remove('active'));$(b.dataset.t).classList.add('active');});
+$('btnConnect').onclick=()=>connect().catch(e=>log('ERR '+e,'bad'));
+$('btnDisc').onclick=()=>{dev?.gatt.disconnect();};
+$('btnRefresh').onclick=()=>refreshAll().catch(e=>log('ERR '+e,'bad'));
+$('btnNotify').onclick=()=>notify().catch(e=>log('ERR '+e,'bad'));
+$('btnTime').onclick=()=>tx(setTimeFrame(),'set time').catch(e=>log('ERR '+e,'bad'));
+$('btnFind').onclick=()=>tx(build(0x05,0x50,[]),'find watch').catch(e=>log('ERR '+e,'bad'));
+$('btnMusic').onclick=()=>tx(build(0x0e,0xf2,[1]),'music').catch(e=>log('ERR '+e,'bad'));
+$('btnCam').onclick=()=>tx(build(0x04,0x46,[1]),'camera').catch(e=>log('ERR '+e,'bad'));
+$('btnGatt').onclick=()=>mapGatt().catch(e=>log('ERR '+e,'bad'));
+$('btnQuery').onclick=()=>refreshAll().catch(e=>log('ERR '+e,'bad'));
+$('btnDial').onclick=()=>dialProbe().catch(e=>log('ERR '+e,'bad'));
+$('btnScan').onclick=()=>scanOps().catch(e=>log('ERR '+e,'bad'));
+$('btnExport').onclick=()=>{const b=new Blob([JSON.stringify(results,null,2)+'\n\n'+logEl.innerText],{type:'text/plain'});
+  const a=document.createElement('a');a.href=URL.createObjectURL(b);a.download='swg339_log.txt';a.click();};
+if(!navigator.bluetooth)log('Web Bluetooth not available — use Chrome on Android over https.','bad');
+ui();
+</script>
+</body>
+</html>
